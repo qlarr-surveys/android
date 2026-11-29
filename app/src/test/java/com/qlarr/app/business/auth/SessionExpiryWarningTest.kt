@@ -33,6 +33,13 @@ class SessionExpiryWarningTest {
     }
 
     @Test
+    fun `does not warn when the session has already expired`() {
+        sharedPrefsManager.refreshExpiresAtMillis = now
+
+        assertNull(warning.expiryToWarnAbout())
+    }
+
+    @Test
     fun `does not warn when the expiry is unknown`() {
         assertNull(warning.expiryToWarnAbout())
     }

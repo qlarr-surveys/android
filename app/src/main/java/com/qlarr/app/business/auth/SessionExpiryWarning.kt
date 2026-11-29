@@ -22,7 +22,7 @@ class SessionExpiryWarningImpl(
         if (sessionManager.isGuest()) return null
         val expiresAt = sessionManager.getRefreshExpiresAtMillis() ?: return null
         val currentTime = now()
-        if (expiresAt - currentTime > WARNING_WINDOW_MILLIS) return null
+        if (expiresAt <= currentTime || expiresAt - currentTime > WARNING_WINDOW_MILLIS) return null
         if (sharedPrefsManager.expiryWarningDismissedDay == epochDay(currentTime)) return null
         return expiresAt
     }

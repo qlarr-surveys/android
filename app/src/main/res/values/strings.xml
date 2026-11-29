@@ -35,7 +35,7 @@
     <string name="session_conflict_unknown_user">Unknown User</string>
     <string name="session_conflict_unknown_env">Unknown Environment</string>
     <string name="session_conflict_guest_env">Guest Mode</string>
-    <string name="session_expiry_warning">Your session expires on %s. Sign in once within the next 2 weeks to avoid being locked out.</string>
+    <string name="session_expiry_warning">Your session expires on %s. Sign in again before then to avoid being locked out.</string>
     <string name="session_expiry_sign_in_now">Sign in now</string>
     <string name="session_expiry_later">Later</string>
     <string name="validation_email_error">Please enter valid email</string>
