@@ -70,3 +70,5 @@ class LoginRepositoryImpl(
 }
 
 class DifferentUserException() : Exception()
+
+class SessionExpiredException : Exception()

@@ -132,13 +132,17 @@ class AuthInterceptor(
                 if (storedToken != null && storedToken != sentToken) {
                     storedToken
                 } else {
+                    if (!sessionManager.canRefresh()) return response
                     val refreshToken = sessionManager.getRefreshToken() ?: return response
                     val activeToken = storedToken ?: return response
                     runBlocking {
                         refreshTokenUseCase(refreshToken, activeToken)
                     }.getOrElse { error ->
-                        // Only a rejected refresh ends the session; anything else keeps the tokens
-                        if (error.isRefreshRejected()) return response
+                        // A rejected refresh passes the 401 through so the UI logs out; other failures keep the tokens
+                        if (error.isRefreshRejected()) {
+                            sessionManager.markRefreshRejected()
+                            return response
+                        }
                         response.close()
                         throw error as? IOException ?: RefreshFailedException(error)
                     }

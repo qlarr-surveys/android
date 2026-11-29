@@ -32,6 +32,11 @@ interface SessionManager {
 
     /** When the refresh token hits its hard cap, or null if unknown. */
     fun getRefreshExpiresAtMillis(): Long?
+
+    /** False once the session can't be refreshed (expired or rejected): only a sign-in helps. */
+    fun canRefresh(): Boolean
+
+    fun markRefreshRejected()
 }
 
 class SessionManagerImpl(
@@ -57,6 +62,7 @@ class SessionManagerImpl(
             loginResponse.refreshExpiresAt?.toEpochMillisOrNull()
                 ?: if (newSession) System.currentTimeMillis() + DEFAULT_REFRESH_LIFETIME_MILLIS else null
         expiresAt?.let { sharedPrefsManager.refreshExpiresAtMillis = it }
+        sharedPrefsManager.refreshRejected = false
     }
 
     override fun sameUser(loginResponse: LoginResponse): Boolean {
@@ -95,6 +101,16 @@ class SessionManagerImpl(
     override fun getUserEmail(): String? = sharedPrefsManager.lastUserEmail
 
     override fun getRefreshExpiresAtMillis(): Long? = sharedPrefsManager.refreshExpiresAtMillis.takeIf { it > 0 }
+
+    override fun canRefresh(): Boolean {
+        if (sharedPrefsManager.refreshToken.isNullOrEmpty() || sharedPrefsManager.refreshRejected) return false
+        val expiresAt = getRefreshExpiresAtMillis() ?: return true
+        return expiresAt > System.currentTimeMillis()
+    }
+
+    override fun markRefreshRejected() {
+        sharedPrefsManager.refreshRejected = true
+    }
 
     private fun String.toEpochMillisOrNull(): Long? = runCatching { Instant.parse(this).toEpochMilli() }.getOrNull()
 

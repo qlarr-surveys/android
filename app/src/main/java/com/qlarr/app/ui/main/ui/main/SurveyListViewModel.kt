@@ -5,10 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.qlarr.app.AppEvent
 import com.qlarr.app.EventBus
 import com.qlarr.app.business.auth.LogoutUseCase
+import com.qlarr.app.business.auth.SessionExpiredException
 import com.qlarr.app.business.auth.SessionExpiryWarning
 import com.qlarr.app.business.responses.ResponseRepository
 import com.qlarr.app.business.settings.SharedPrefsManager
 import com.qlarr.app.business.survey.BackgroundSync
+import com.qlarr.app.business.survey.SessionManager
 import com.qlarr.app.business.survey.SurveyData
 import com.qlarr.app.business.survey.SurveyRepository
 import com.qlarr.app.storage.DownloadManager
@@ -32,6 +34,7 @@ class SurveyListViewModel(
     private val sharedPrefsManager: SharedPrefsManager,
     private val responseRepository: ResponseRepository,
     private val sessionExpiryWarning: SessionExpiryWarning,
+    private val sessionManager: SessionManager,
     errorProcessor: ErrorProcessor,
 ) : ViewModel(),
     ErrorProcessor by errorProcessor {
@@ -97,6 +100,10 @@ class SurveyListViewModel(
 
     fun syncData() {
         refreshExpiryWarning()
+        if (!sessionManager.isGuest() && !sessionManager.canRefresh()) {
+            viewModelScope.launch { processError(SessionExpiredException()) }
+            return
+        }
         if (_firstLoad.value ||
             System.currentTimeMillis() - sharedPrefsManager.surveyLastFetchTimeMillis > SIX_HOURS_MILLIS
         ) {

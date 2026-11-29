@@ -3,6 +3,7 @@ package com.qlarr.app.business.survey
 import com.qlarr.app.api.auth.LoginResponse
 import com.qlarr.app.business.settings.SharedPrefsManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -86,6 +87,25 @@ class SessionManagerTest {
         assertEquals("ada@example.com", sessionManager.getUserEmail())
     }
 
+    @Test
+    fun `a session past its expiry cannot refresh`() {
+        sharedPrefsManager.refreshToken = "RT1"
+        sharedPrefsManager.refreshExpiresAtMillis = System.currentTimeMillis() - 1
+
+        assertFalse(sessionManager.canRefresh())
+    }
+
+    @Test
+    fun `a rejected refresh blocks refreshing until the next sign-in`() {
+        sharedPrefsManager.refreshToken = "RT1"
+
+        sessionManager.markRefreshRejected()
+        assertFalse(sessionManager.canRefresh())
+
+        sessionManager.saveSession(loginResponse(activeToken = "AT2", refreshToken = "RT2"), newSession = true)
+        assertTrue(sessionManager.canRefresh())
+    }
+
     private fun loginResponse(
         activeToken: String,
         refreshToken: String?,
@@ -113,6 +133,7 @@ internal class FakeSharedPrefsManager : SharedPrefsManager {
     override var lastUserEmail: String? = null
     override var refreshExpiresAtMillis: Long = -1L
     override var expiryWarningDismissedDay: Long = -1L
+    override var refreshRejected: Boolean = false
     override var surveyLastFetchTimeMillis: Long = 0L
 
     override val isActiveTokenAvailable: Boolean
@@ -121,6 +142,10 @@ internal class FakeSharedPrefsManager : SharedPrefsManager {
     override fun logout() {
         activeToken = ""
         refreshToken = ""
+        lastUserEmail = null
+        refreshExpiresAtMillis = -1
+        expiryWarningDismissedDay = -1
+        refreshRejected = false
     }
 
     override fun clear() {

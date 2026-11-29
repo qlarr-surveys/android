@@ -5,6 +5,7 @@ import com.qlarr.app.AppEvent
 import com.qlarr.app.EventBus
 import com.qlarr.app.api.survey.ResponseEvent
 import com.qlarr.app.api.survey.UploadResponseRequestData
+import com.qlarr.app.api.RefreshFailedException
 import com.qlarr.app.business.responses.ResponseRepository
 import com.qlarr.app.db.model.Response
 import com.qlarr.app.ui.common.FileUtils
@@ -33,7 +34,7 @@ class UploadSurveyResponsesUseCaseImpl(
 ) : UploadSurveyResponsesUseCase {
     override suspend fun invoke() {
         try {
-            if (sessionManager.isGuest()) {
+            if (sessionManager.isGuest() || !sessionManager.canRefresh()) {
                 return
             }
             eventBus.emitEvent(AppEvent.UploadingResponse(true))
@@ -68,7 +69,7 @@ class UploadSurveyResponsesUseCaseImpl(
                 syncResponse(surveyId, response)
                 synced++
             } catch (e: Exception) {
-                if (e.isConnectivityError()) throw e
+                if (e.isConnectivityError() || e is RefreshFailedException) throw e
                 if (firstError == null) firstError = e
             }
         }

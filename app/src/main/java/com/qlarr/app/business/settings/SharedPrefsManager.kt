@@ -16,6 +16,7 @@ interface SharedPrefsManager {
     var lastUserEmail: String?
     var refreshExpiresAtMillis: Long
     var expiryWarningDismissedDay: Long
+    var refreshRejected: Boolean
     var surveyLastFetchTimeMillis: Long
     fun logout()
     fun clear()
@@ -79,6 +80,10 @@ class SharedPrefsManagerImpl(context: Context) : SharedPrefsManager {
         get() = getLong(KEY_EXPIRY_WARNING_DISMISSED_DAY)
         set(value) = saveLong(KEY_EXPIRY_WARNING_DISMISSED_DAY, value)
 
+    override var refreshRejected: Boolean
+        get() = getBoolean(KEY_REFRESH_REJECTED, false)
+        set(value) = saveBoolean(KEY_REFRESH_REJECTED, value)
+
     override var surveyLastFetchTimeMillis: Long
         get() = getLong(KEY_LAST_SURVEY_FETCH)
         set(value) {
@@ -89,6 +94,10 @@ class SharedPrefsManagerImpl(context: Context) : SharedPrefsManager {
         env = null
         refreshToken = ""
         activeToken = ""
+        lastUserEmail = null
+        refreshExpiresAtMillis = -1
+        expiryWarningDismissedDay = -1
+        refreshRejected = false
     }
 
     override fun clear() {
@@ -135,5 +144,6 @@ class SharedPrefsManagerImpl(context: Context) : SharedPrefsManager {
         private const val KEY_LAST_USER_EMAIL = "last_user_email"
         private const val KEY_REFRESH_EXPIRES_AT = "refresh_expires_at"
         private const val KEY_EXPIRY_WARNING_DISMISSED_DAY = "expiry_warning_dismissed_day"
+        private const val KEY_REFRESH_REJECTED = "refresh_rejected"
     }
 }

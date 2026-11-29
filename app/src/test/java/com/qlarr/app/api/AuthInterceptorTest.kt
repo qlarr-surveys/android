@@ -92,6 +92,19 @@ class AuthInterceptorTest {
     }
 
     @Test
+    fun `after a rejected refresh later 401s do not try to refresh again`() {
+        val sessionManager = FakeSessionManager(activeToken = "AT1", refreshToken = "RT1")
+        val refreshTokenUseCase = FakeRefreshTokenUseCase(sessionManager, succeeds = false, failure = httpError(403))
+        val interceptor = AuthInterceptor(sessionManager, refreshTokenUseCase)
+
+        interceptor.intercept(FakeChain())
+        val response = interceptor.intercept(FakeChain())
+
+        assertEquals(401, response.code)
+        assertEquals(1, refreshTokenUseCase.invocations.get())
+    }
+
+    @Test
     fun `a refresh failing with a non auth http error throws and keeps the tokens`() {
         listOf(400, 422, 429, 500, 503).forEach { code ->
             val sessionManager = FakeSessionManager(activeToken = "AT1", refreshToken = "RT1")
@@ -196,6 +209,15 @@ private class FakeSessionManager(
     override fun getUserEmail(): String? = null
 
     override fun getRefreshExpiresAtMillis(): Long? = null
+
+    @Volatile
+    var refreshRejected = false
+
+    override fun canRefresh(): Boolean = !storedRefreshToken.isNullOrEmpty() && !refreshRejected
+
+    override fun markRefreshRejected() {
+        refreshRejected = true
+    }
 }
 
 private class FakeRefreshTokenUseCase(
