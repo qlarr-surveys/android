@@ -13,8 +13,7 @@ interface SessionManager {
 
     fun getUserIdOrThrow(): String
 
-    /** [newSession] is true for a login, false for a token refresh. */
-    fun saveSession(loginResponse: LoginResponse, newSession: Boolean = false)
+    fun saveSession(loginResponse: LoginResponse)
     fun sameUser(loginResponse: LoginResponse): Boolean
 
     fun saveUserAsGuest()
@@ -50,7 +49,7 @@ class SessionManagerImpl(
         sharedPrefsManager.userId
             ?: throw IllegalStateException("User id is null")
 
-    override fun saveSession(loginResponse: LoginResponse, newSession: Boolean) {
+    override fun saveSession(loginResponse: LoginResponse) {
         sharedPrefsManager.userId = loginResponse.id
         sharedPrefsManager.lastSuccessfulEnv = sharedPrefsManager.env
         sharedPrefsManager.lastUserName = "${loginResponse.firstName} ${loginResponse.lastName}"
@@ -58,9 +57,7 @@ class SessionManagerImpl(
         sharedPrefsManager.activeToken = loginResponse.activeToken
         loginResponse.refreshToken?.let { sharedPrefsManager.refreshToken = it }
         // Older servers don't send the expiry: assume the default hard cap from login time
-        val expiresAt =
-            loginResponse.refreshExpiresAt?.toEpochMillisOrNull()
-                ?: if (newSession) System.currentTimeMillis() + DEFAULT_REFRESH_LIFETIME_MILLIS else null
+        val expiresAt = loginResponse.refreshExpiresAt?.toEpochMillisOrNull()
         expiresAt?.let { sharedPrefsManager.refreshExpiresAtMillis = it }
         sharedPrefsManager.refreshRejected = false
     }
@@ -111,9 +108,6 @@ class SessionManagerImpl(
 
     private fun String.toEpochMillisOrNull(): Long? = runCatching { Instant.parse(this).toEpochMilli() }.getOrNull()
 
-    private companion object {
-        const val DEFAULT_REFRESH_LIFETIME_MILLIS = 365L * 24 * 60 * 60 * 1000
-    }
 }
 
 sealed class BackendEnvironment(

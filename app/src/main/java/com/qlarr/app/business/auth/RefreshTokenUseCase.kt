@@ -20,10 +20,6 @@ class RefreshTokenUseCaseImpl(
                     .getResult()
             return if (result.isSuccess) {
                 val loginResponse = result.getOrThrow()
-                // A login replaced the session while this refresh was in flight; keep the newer one
-                if (sessionManager.getRefreshToken() != refreshToken) {
-                    sessionManager.getActiveToken()?.let { return Result.success(it) }
-                }
                 sessionManager.saveSession(loginResponse)
                 Result.success(loginResponse.activeToken)
             } else {

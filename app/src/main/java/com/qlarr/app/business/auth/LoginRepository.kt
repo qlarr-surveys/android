@@ -24,15 +24,18 @@ class LoginRepositoryImpl(
     private val qlarrDb: QlarrDb
 ) : LoginRepository {
 
-    override suspend fun login(loginInput: LoginInput, renewSession: Boolean): Result<LoginResponse> {
+    override suspend fun login(
+        loginInput: LoginInput,
+        renewSession: Boolean
+    ): Result<LoginResponse> {
         val result = service.login(loginInput).getResult()
         if (result.isSuccess) {
             val loginResponse = result.getOrThrow()
             val mustBeSameUser = renewSession || sessionManager.hasPreviousSession()
-            if (mustBeSameUser && !sessionManager.sameUser(loginResponse)){
+            if (mustBeSameUser && !sessionManager.sameUser(loginResponse)) {
                 return Result.failure(DifferentUserException())
             } else {
-                sessionManager.saveSession(loginResponse, newSession = true)
+                sessionManager.saveSession(loginResponse)
             }
         }
         return result
@@ -42,10 +45,10 @@ class LoginRepositoryImpl(
         val result = service.googleSignIn(googleSignInInput).getResult()
         if (result.isSuccess) {
             val loginResponse = result.getOrThrow()
-            if (sessionManager.hasPreviousSession() && !sessionManager.sameUser(loginResponse)){
+            if (sessionManager.hasPreviousSession() && !sessionManager.sameUser(loginResponse)) {
                 return Result.failure(DifferentUserException())
             } else {
-                sessionManager.saveSession(loginResponse, newSession = true)
+                sessionManager.saveSession(loginResponse)
             }
         }
         return result
@@ -61,8 +64,7 @@ class LoginRepositoryImpl(
         if (sessionManager.isGuest().not()) {
             try {
                 service.logout()
-            } catch (e: Exception) {
-                // ToDo: Show some toast that logout failed on the server
+            } catch (_: Exception) {
             }
         }
         return Result.success(Unit)

@@ -59,7 +59,7 @@ class SessionManagerTest {
     fun `a login without a server expiry assumes one year from now`() {
         val before = System.currentTimeMillis()
 
-        sessionManager.saveSession(loginResponse(activeToken = "AT1", refreshToken = "RT1"), newSession = true)
+        sessionManager.saveSession(loginResponse(activeToken = "AT1", refreshToken = "RT1"))
 
         val expiresAt = sessionManager.getRefreshExpiresAtMillis()!!
         val oneYear = 365L * 24 * 60 * 60 * 1000
@@ -82,7 +82,7 @@ class SessionManagerTest {
 
     @Test
     fun `the user email is stored with the session`() {
-        sessionManager.saveSession(loginResponse(activeToken = "AT1", refreshToken = "RT1"), newSession = true)
+        sessionManager.saveSession(loginResponse(activeToken = "AT1", refreshToken = "RT1"))
 
         assertEquals("ada@example.com", sessionManager.getUserEmail())
     }
@@ -102,7 +102,7 @@ class SessionManagerTest {
         sessionManager.markRefreshRejected()
         assertFalse(sessionManager.canRefresh())
 
-        sessionManager.saveSession(loginResponse(activeToken = "AT2", refreshToken = "RT2"), newSession = true)
+        sessionManager.saveSession(loginResponse(activeToken = "AT2", refreshToken = "RT2"))
         assertTrue(sessionManager.canRefresh())
     }
 
