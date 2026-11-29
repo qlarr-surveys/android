@@ -88,11 +88,11 @@ class SessionManagerTest {
     }
 
     @Test
-    fun `a session past its expiry cannot refresh`() {
+    fun `a session past its local expiry can still refresh`() {
         sharedPrefsManager.refreshToken = "RT1"
         sharedPrefsManager.refreshExpiresAtMillis = System.currentTimeMillis() - 1
 
-        assertFalse(sessionManager.canRefresh())
+        assertTrue(sessionManager.canRefresh())
     }
 
     @Test
