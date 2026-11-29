@@ -12,8 +12,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.jackson.JacksonConverterFactory
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 object RetrofitProvider {
@@ -134,9 +136,14 @@ class AuthInterceptor(
                     val activeToken = storedToken ?: return response
                     runBlocking {
                         refreshTokenUseCase(refreshToken, activeToken)
-                    }.getOrNull()
+                    }.getOrElse { error ->
+                        // Only a rejected refresh ends the session; anything else keeps the tokens
+                        if (error.isRefreshRejected()) return response
+                        response.close()
+                        throw error as? IOException ?: RefreshFailedException(error)
+                    }
                 }
-            } ?: return response
+            }
 
         response.close()
         val newRequest =
@@ -152,5 +159,11 @@ class AuthInterceptor(
         private val refreshLock = Any()
     }
 }
+
+private fun Throwable.isRefreshRejected(): Boolean = this is HttpException && code() in listOf(401, 403)
+
+class RefreshFailedException(
+    cause: Throwable,
+) : IOException(cause)
 
 private const val DUMMY_URL = "http://this-will-be-intercepted"

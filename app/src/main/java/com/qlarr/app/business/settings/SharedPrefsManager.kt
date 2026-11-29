@@ -13,6 +13,9 @@ interface SharedPrefsManager {
     var refreshToken: String?
     var userId: String?
     var lastUserName: String?
+    var lastUserEmail: String?
+    var refreshExpiresAtMillis: Long
+    var expiryWarningDismissedDay: Long
     var surveyLastFetchTimeMillis: Long
     fun logout()
     fun clear()
@@ -63,6 +66,18 @@ class SharedPrefsManagerImpl(context: Context) : SharedPrefsManager {
     override var lastUserName: String?
         get() = getString(KEY_LAST_USER_NAME)
         set(value) = saveString(KEY_LAST_USER_NAME, value)
+
+    override var lastUserEmail: String?
+        get() = getString(KEY_LAST_USER_EMAIL)
+        set(value) = saveString(KEY_LAST_USER_EMAIL, value)
+
+    override var refreshExpiresAtMillis: Long
+        get() = getLong(KEY_REFRESH_EXPIRES_AT)
+        set(value) = saveLong(KEY_REFRESH_EXPIRES_AT, value)
+
+    override var expiryWarningDismissedDay: Long
+        get() = getLong(KEY_EXPIRY_WARNING_DISMISSED_DAY)
+        set(value) = saveLong(KEY_EXPIRY_WARNING_DISMISSED_DAY, value)
 
     override var surveyLastFetchTimeMillis: Long
         get() = getLong(KEY_LAST_SURVEY_FETCH)
@@ -117,5 +132,8 @@ class SharedPrefsManagerImpl(context: Context) : SharedPrefsManager {
         private const val KEY_USER_ID = "user_id"
         private const val KEY_LAST_USER_NAME = "last_user_name"
         private const val KEY_LAST_SURVEY_FETCH = "last_survey_fetch"
+        private const val KEY_LAST_USER_EMAIL = "last_user_email"
+        private const val KEY_REFRESH_EXPIRES_AT = "refresh_expires_at"
+        private const val KEY_EXPIRY_WARNING_DISMISSED_DAY = "expiry_warning_dismissed_day"
     }
 }

@@ -12,8 +12,11 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.HttpException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -78,6 +81,45 @@ class AuthInterceptorTest {
     }
 
     @Test
+    fun `a refresh rejected with 403 returns the original 401`() {
+        val sessionManager = FakeSessionManager(activeToken = "AT1", refreshToken = "RT1")
+        val refreshTokenUseCase = FakeRefreshTokenUseCase(sessionManager, succeeds = false, failure = httpError(403))
+        val interceptor = AuthInterceptor(sessionManager, refreshTokenUseCase)
+
+        val response = interceptor.intercept(FakeChain())
+
+        assertEquals(401, response.code)
+    }
+
+    @Test
+    fun `a refresh failing with a non auth http error throws and keeps the tokens`() {
+        listOf(400, 422, 429, 500, 503).forEach { code ->
+            val sessionManager = FakeSessionManager(activeToken = "AT1", refreshToken = "RT1")
+            val refreshTokenUseCase = FakeRefreshTokenUseCase(sessionManager, succeeds = false, failure = httpError(code))
+            val interceptor = AuthInterceptor(sessionManager, refreshTokenUseCase)
+
+            val error = assertThrows(RefreshFailedException::class.java) { interceptor.intercept(FakeChain()) }
+
+            assertEquals(code, (error.cause as HttpException).code())
+            assertEquals("AT1", sessionManager.storedActiveToken)
+            assertEquals("RT1", sessionManager.storedRefreshToken)
+        }
+    }
+
+    @Test
+    fun `a refresh failing with a network error rethrows it and keeps the tokens`() {
+        val sessionManager = FakeSessionManager(activeToken = "AT1", refreshToken = "RT1")
+        val refreshTokenUseCase =
+            FakeRefreshTokenUseCase(sessionManager, succeeds = false, failure = SocketTimeoutException())
+        val interceptor = AuthInterceptor(sessionManager, refreshTokenUseCase)
+
+        assertThrows(SocketTimeoutException::class.java) { interceptor.intercept(FakeChain()) }
+
+        assertEquals("AT1", sessionManager.storedActiveToken)
+        assertEquals("RT1", sessionManager.storedRefreshToken)
+    }
+
+    @Test
     fun `a 401 with no stored refresh token is returned as is`() {
         val sessionManager = FakeSessionManager(activeToken = "AT1", refreshToken = null)
         val refreshTokenUseCase = FakeRefreshTokenUseCase(sessionManager)
@@ -122,7 +164,10 @@ private class FakeSessionManager(
 
     override fun getUserIdOrThrow(): String = "u1"
 
-    override fun saveSession(loginResponse: LoginResponse) {
+    override fun saveSession(
+        loginResponse: LoginResponse,
+        newSession: Boolean,
+    ) {
         storedActiveToken = loginResponse.activeToken
         loginResponse.refreshToken?.let { storedRefreshToken = it }
     }
@@ -147,11 +192,16 @@ private class FakeSessionManager(
     override fun getPreviousUserName(): String? = null
 
     override fun getLastSuccessfulEnv(): BackendEnvironment? = null
+
+    override fun getUserEmail(): String? = null
+
+    override fun getRefreshExpiresAtMillis(): Long? = null
 }
 
 private class FakeRefreshTokenUseCase(
     private val sessionManager: FakeSessionManager,
     private val succeeds: Boolean = true,
+    private val failure: Throwable = httpError(401),
 ) : RefreshTokenUseCase {
     val invocations = AtomicInteger(0)
 
@@ -161,7 +211,7 @@ private class FakeRefreshTokenUseCase(
     ): Result<String> {
         invocations.incrementAndGet()
         if (!succeeds) {
-            return Result.failure(IllegalStateException("refresh failed"))
+            return Result.failure(failure)
         }
         Thread.sleep(50)
         sessionManager.saveSession(
@@ -178,6 +228,11 @@ private class FakeRefreshTokenUseCase(
         return Result.success("AT2")
     }
 }
+
+private fun httpError(code: Int): HttpException =
+    HttpException(
+        retrofit2.Response.error<Any>(code, "{}".toResponseBody("application/json".toMediaType())),
+    )
 
 private class FakeChain(
     private val firstResponseCode: Int = 401,

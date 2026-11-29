@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.qlarr.app.AppEvent
 import com.qlarr.app.EventBus
 import com.qlarr.app.business.auth.LogoutUseCase
+import com.qlarr.app.business.auth.SessionExpiryWarning
 import com.qlarr.app.business.responses.ResponseRepository
 import com.qlarr.app.business.settings.SharedPrefsManager
 import com.qlarr.app.business.survey.BackgroundSync
@@ -30,6 +31,7 @@ class SurveyListViewModel(
     private val eventBus: EventBus,
     private val sharedPrefsManager: SharedPrefsManager,
     private val responseRepository: ResponseRepository,
+    private val sessionExpiryWarning: SessionExpiryWarning,
     errorProcessor: ErrorProcessor,
 ) : ViewModel(),
     ErrorProcessor by errorProcessor {
@@ -94,6 +96,7 @@ class SurveyListViewModel(
     }
 
     fun syncData() {
+        refreshExpiryWarning()
         if (_firstLoad.value ||
             System.currentTimeMillis() - sharedPrefsManager.surveyLastFetchTimeMillis > SIX_HOURS_MILLIS
         ) {
@@ -171,6 +174,21 @@ class SurveyListViewModel(
         }
     }
 
+    private fun refreshExpiryWarning() {
+        _state.update { it.copy(sessionExpiresAt = sessionExpiryWarning.expiryToWarnAbout()) }
+    }
+
+    fun dismissExpiryWarning() {
+        sessionExpiryWarning.dismissForToday()
+        refreshExpiryWarning()
+    }
+
+    fun onRenewSessionClicked() {
+        viewModelScope.launch {
+            _uiEvents.emit(UiEvents.RenewSession)
+        }
+    }
+
     fun onLogoutClicked() {
         viewModelScope.launch(Dispatchers.IO) {
             _logoutDialog.value =
@@ -200,6 +218,8 @@ class SurveyListViewModel(
 
     sealed class UiEvents {
         object GoToLogin : UiEvents()
+
+        object RenewSession : UiEvents()
     }
 
     sealed interface LogoutDialog {
@@ -213,6 +233,7 @@ class SurveyListViewModel(
         val isGuest: Boolean,
         val showLoading: Boolean,
         val surveyList: List<SurveyData> = emptyList(),
+        val sessionExpiresAt: Long? = null,
     )
 
     private companion object Companion {

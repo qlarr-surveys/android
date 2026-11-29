@@ -16,7 +16,8 @@ import org.koin.core.parameter.parametersOf
 
 class LoginActivity : AppCompatActivity() {
 
-    private val viewModel: LoginViewModel by lazy { getViewModel() }
+    private val renewSession by lazy { intent.getBooleanExtra(EXTRA_RENEW_SESSION, false) }
+    private val viewModel: LoginViewModel by lazy { getViewModel { parametersOf(renewSession) } }
     private val errorDisplayManager: ErrorDisplayManager by inject { parametersOf(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,7 +32,10 @@ class LoginActivity : AppCompatActivity() {
                 LoginScreen(
                     viewModel = viewModel,
                     onLoggedIn = {
-                        startActivity(SurveyListActivity.createIntent(this@LoginActivity))
+                        // A renewal returns to the survey list that is already open
+                        if (!renewSession) {
+                            startActivity(SurveyListActivity.createIntent(this@LoginActivity))
+                        }
                         finish()
                     },
                     onExit = { finish() },
@@ -41,6 +45,13 @@ class LoginActivity : AppCompatActivity() {
     }
 
     companion object {
-        fun createIntent(context: Context): Intent = Intent(context, LoginActivity::class.java)
+        private const val EXTRA_RENEW_SESSION = "renew_session"
+
+        fun createIntent(
+            context: Context,
+            renewSession: Boolean = false,
+        ): Intent =
+            Intent(context, LoginActivity::class.java)
+                .putExtra(EXTRA_RENEW_SESSION, renewSession)
     }
 }

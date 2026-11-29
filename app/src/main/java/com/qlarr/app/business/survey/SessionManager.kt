@@ -4,6 +4,7 @@ import com.qlarr.app.api.auth.LoginResponse
 import com.qlarr.app.business.guest.GuestSurveyRepository
 import com.qlarr.app.business.settings.SharedPrefsManager
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.time.Instant
 
 interface SessionManager {
     fun getActiveToken(): String?
@@ -12,7 +13,8 @@ interface SessionManager {
 
     fun getUserIdOrThrow(): String
 
-    fun saveSession(loginResponse: LoginResponse)
+    /** [newSession] is true for a login, false for a token refresh. */
+    fun saveSession(loginResponse: LoginResponse, newSession: Boolean = false)
     fun sameUser(loginResponse: LoginResponse): Boolean
 
     fun saveUserAsGuest()
@@ -26,6 +28,10 @@ interface SessionManager {
     fun hasPreviousSession(): Boolean
     fun getPreviousUserName(): String?
     fun getLastSuccessfulEnv(): BackendEnvironment?
+    fun getUserEmail(): String?
+
+    /** When the refresh token hits its hard cap, or null if unknown. */
+    fun getRefreshExpiresAtMillis(): Long?
 }
 
 class SessionManagerImpl(
@@ -39,12 +45,18 @@ class SessionManagerImpl(
         sharedPrefsManager.userId
             ?: throw IllegalStateException("User id is null")
 
-    override fun saveSession(loginResponse: LoginResponse) {
+    override fun saveSession(loginResponse: LoginResponse, newSession: Boolean) {
         sharedPrefsManager.userId = loginResponse.id
         sharedPrefsManager.lastSuccessfulEnv = sharedPrefsManager.env
         sharedPrefsManager.lastUserName = "${loginResponse.firstName} ${loginResponse.lastName}"
+        sharedPrefsManager.lastUserEmail = loginResponse.email
         sharedPrefsManager.activeToken = loginResponse.activeToken
         loginResponse.refreshToken?.let { sharedPrefsManager.refreshToken = it }
+        // Older servers don't send the expiry: assume the default hard cap from login time
+        val expiresAt =
+            loginResponse.refreshExpiresAt?.toEpochMillisOrNull()
+                ?: if (newSession) System.currentTimeMillis() + DEFAULT_REFRESH_LIFETIME_MILLIS else null
+        expiresAt?.let { sharedPrefsManager.refreshExpiresAtMillis = it }
     }
 
     override fun sameUser(loginResponse: LoginResponse): Boolean {
@@ -79,6 +91,16 @@ class SessionManagerImpl(
     override fun getPreviousUserName(): String? = sharedPrefsManager.lastUserName
 
     override fun getLastSuccessfulEnv(): BackendEnvironment? = sharedPrefsManager.lastSuccessfulEnv
+
+    override fun getUserEmail(): String? = sharedPrefsManager.lastUserEmail
+
+    override fun getRefreshExpiresAtMillis(): Long? = sharedPrefsManager.refreshExpiresAtMillis.takeIf { it > 0 }
+
+    private fun String.toEpochMillisOrNull(): Long? = runCatching { Instant.parse(this).toEpochMilli() }.getOrNull()
+
+    private companion object {
+        const val DEFAULT_REFRESH_LIFETIME_MILLIS = 365L * 24 * 60 * 60 * 1000
+    }
 }
 
 sealed class BackendEnvironment(

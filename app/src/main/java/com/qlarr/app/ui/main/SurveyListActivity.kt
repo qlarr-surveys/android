@@ -19,9 +19,17 @@ class SurveyListActivity : AppCompatActivity() {
             val viewModel = koinViewModel<SurveyListViewModel>(viewModelStoreOwner = this)
             LaunchedEffect(Unit) {
                 viewModel.uiEvents.collect { event ->
-                    if (event is UiEvents.GoToLogin) {
-                        startActivity(LoginActivity.createIntent(this@SurveyListActivity))
-                        finish()
+                    when (event) {
+                        UiEvents.GoToLogin -> {
+                            startActivity(LoginActivity.createIntent(this@SurveyListActivity))
+                            finish()
+                        }
+
+                        UiEvents.RenewSession -> {
+                            startActivity(
+                                LoginActivity.createIntent(this@SurveyListActivity, renewSession = true),
+                            )
+                        }
                     }
                 }
             }
