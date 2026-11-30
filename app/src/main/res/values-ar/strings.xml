@@ -36,6 +36,9 @@
     <string name="session_conflict_unknown_user">مستخدم غير معروف</string>
     <string name="session_conflict_unknown_env">بيئة غير معروفة</string>
     <string name="session_conflict_guest_env">وضع الضيف</string>
+    <string name="session_expiry_warning">تنتهي جلستك في %s. سجّل الدخول مرة أخرى قبل ذلك لتجنب قفل حسابك.</string>
+    <string name="session_expiry_sign_in_now">سجّل الدخول الآن</string>
+    <string name="session_expiry_later">لاحقًا</string>
     <string name="validation_email_error">يرجى إدخال بريد إلكتروني صالح</string>
     <string name="validation_psw_error">يجب ألا تقل كلمة المرور عن 8 أحرف</string>
     <string name="validation_url_error">رابط غير صالح</string>

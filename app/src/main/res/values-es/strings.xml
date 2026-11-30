@@ -36,6 +36,9 @@
     <string name="session_conflict_unknown_user">Usuario desconocido</string>
     <string name="session_conflict_unknown_env">Entorno desconocido</string>
     <string name="session_conflict_guest_env">Modo invitado</string>
+    <string name="session_expiry_warning">Tu sesión caduca el %s. Vuelve a iniciar sesión antes de esa fecha para no perder el acceso.</string>
+    <string name="session_expiry_sign_in_now">Iniciar sesión ahora</string>
+    <string name="session_expiry_later">Más tarde</string>
     <string name="validation_email_error">Por favor, introduzca un correo válido</string>
     <string name="validation_psw_error">La contraseña debe tener al menos 8 caracteres</string>
     <string name="validation_url_error">URL no válida</string>

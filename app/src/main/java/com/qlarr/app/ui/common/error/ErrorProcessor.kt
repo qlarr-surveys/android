@@ -1,7 +1,9 @@
 package com.qlarr.app.ui.common.error
 
 import com.qlarr.app.R
+import com.qlarr.app.api.RefreshFailedException
 import com.qlarr.app.business.auth.DifferentUserException
+import com.qlarr.app.business.auth.SessionExpiredException
 import com.qlarr.app.ui.common.ConnectivityChecker
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -28,13 +30,16 @@ class ErrorProcessorImpl(private val connectivityChecker: ConnectivityChecker) :
 
     override suspend fun processError(throwable: Throwable) {
         throwable.printStackTrace()
+        val error = (throwable as? RefreshFailedException)?.cause ?: throwable
         val processedError =
             when {
-                throwable is HttpException -> {
-                    processHttpException(throwable)
+                error is SessionExpiredException -> ProcessedError.AuthError
+
+                error is HttpException -> {
+                    processHttpException(error)
                 }
 
-                throwable.isConnectivityError() -> {
+                error.isConnectivityError() -> {
                 if (connectivityChecker.networkAvailable) {
                     ProcessedError.Timeout
                 } else {

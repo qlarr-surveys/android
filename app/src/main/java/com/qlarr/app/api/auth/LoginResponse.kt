@@ -11,4 +11,5 @@ data class LoginResponse @JsonCreator constructor(
     @JsonProperty("refreshToken") val refreshToken: String?,
     @JsonProperty("email") val email: String,
         @JsonProperty("roles") val roles: List<String>,
+    @JsonProperty("refreshExpiresAt") val refreshExpiresAt: String? = null,
 )

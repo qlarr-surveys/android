@@ -4,6 +4,7 @@ import com.qlarr.app.api.auth.LoginResponse
 import com.qlarr.app.business.guest.GuestSurveyRepository
 import com.qlarr.app.business.settings.SharedPrefsManager
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.time.Instant
 
 interface SessionManager {
     fun getActiveToken(): String?
@@ -26,6 +27,15 @@ interface SessionManager {
     fun hasPreviousSession(): Boolean
     fun getPreviousUserName(): String?
     fun getLastSuccessfulEnv(): BackendEnvironment?
+    fun getUserEmail(): String?
+
+    /** When the refresh token hits its hard cap, or null if unknown. */
+    fun getRefreshExpiresAtMillis(): Long?
+
+    /** False once the server rejected a refresh: only a sign-in helps. The local expiry isn't trusted here. */
+    fun canRefresh(): Boolean
+
+    fun markRefreshRejected()
 }
 
 class SessionManagerImpl(
@@ -43,8 +53,12 @@ class SessionManagerImpl(
         sharedPrefsManager.userId = loginResponse.id
         sharedPrefsManager.lastSuccessfulEnv = sharedPrefsManager.env
         sharedPrefsManager.lastUserName = "${loginResponse.firstName} ${loginResponse.lastName}"
+        sharedPrefsManager.lastUserEmail = loginResponse.email
         sharedPrefsManager.activeToken = loginResponse.activeToken
         loginResponse.refreshToken?.let { sharedPrefsManager.refreshToken = it }
+        val expiresAt = loginResponse.refreshExpiresAt?.toEpochMillisOrNull()
+        expiresAt?.let { sharedPrefsManager.refreshExpiresAtMillis = it }
+        sharedPrefsManager.refreshRejected = false
     }
 
     override fun sameUser(loginResponse: LoginResponse): Boolean {
@@ -79,6 +93,20 @@ class SessionManagerImpl(
     override fun getPreviousUserName(): String? = sharedPrefsManager.lastUserName
 
     override fun getLastSuccessfulEnv(): BackendEnvironment? = sharedPrefsManager.lastSuccessfulEnv
+
+    override fun getUserEmail(): String? = sharedPrefsManager.lastUserEmail
+
+    override fun getRefreshExpiresAtMillis(): Long? = sharedPrefsManager.refreshExpiresAtMillis.takeIf { it > 0 }
+
+    override fun canRefresh(): Boolean =
+        !sharedPrefsManager.refreshToken.isNullOrEmpty() && !sharedPrefsManager.refreshRejected
+
+    override fun markRefreshRejected() {
+        sharedPrefsManager.refreshRejected = true
+    }
+
+    private fun String.toEpochMillisOrNull(): Long? = runCatching { Instant.parse(this).toEpochMilli() }.getOrNull()
+
 }
 
 sealed class BackendEnvironment(

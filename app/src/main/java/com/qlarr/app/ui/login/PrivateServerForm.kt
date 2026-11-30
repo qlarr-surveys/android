@@ -56,7 +56,7 @@ fun PrivateServerForm(
         (state.previousSession?.environment as? BackendEnvironment.Private)?.baseUrl.orEmpty()
 
     var url by rememberSaveable { mutableStateOf(lockedUrl) }
-    var email by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf(state.prefilledEmail) }
     var password by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
 

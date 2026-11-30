@@ -3,7 +3,11 @@ package com.qlarr.app.business.survey
 import com.qlarr.app.api.auth.LoginResponse
 import com.qlarr.app.business.settings.SharedPrefsManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 class SessionManagerTest {
     private val sharedPrefsManager = FakeSharedPrefsManager()
@@ -42,9 +46,66 @@ class SessionManagerTest {
         assertEquals(null, sharedPrefsManager.refreshToken)
     }
 
+    @Test
+    fun `the refresh expiry from the server is stored`() {
+        sessionManager.saveSession(
+            loginResponse(activeToken = "AT1", refreshToken = "RT1", refreshExpiresAt = "2027-11-29T10:15:00.000Z"),
+        )
+
+        assertEquals(Instant.parse("2027-11-29T10:15:00Z").toEpochMilli(), sessionManager.getRefreshExpiresAtMillis())
+    }
+
+    @Test
+    fun `a login without a server expiry leaves the expiry unknown`() {
+        sessionManager.saveSession(loginResponse(activeToken = "AT1", refreshToken = "RT1"))
+
+        assertNull(sessionManager.getRefreshExpiresAtMillis())
+    }
+
+    @Test
+    fun `a refresh without a server expiry keeps the stored one`() {
+        sharedPrefsManager.refreshExpiresAtMillis = 1234L
+
+        sessionManager.saveSession(loginResponse(activeToken = "AT2", refreshToken = "RT2"))
+
+        assertEquals(1234L, sessionManager.getRefreshExpiresAtMillis())
+    }
+
+    @Test
+    fun `no stored expiry is reported as unknown`() {
+        assertNull(sessionManager.getRefreshExpiresAtMillis())
+    }
+
+    @Test
+    fun `the user email is stored with the session`() {
+        sessionManager.saveSession(loginResponse(activeToken = "AT1", refreshToken = "RT1"))
+
+        assertEquals("ada@example.com", sessionManager.getUserEmail())
+    }
+
+    @Test
+    fun `a session past its local expiry can still refresh`() {
+        sharedPrefsManager.refreshToken = "RT1"
+        sharedPrefsManager.refreshExpiresAtMillis = System.currentTimeMillis() - 1
+
+        assertTrue(sessionManager.canRefresh())
+    }
+
+    @Test
+    fun `a rejected refresh blocks refreshing until the next sign-in`() {
+        sharedPrefsManager.refreshToken = "RT1"
+
+        sessionManager.markRefreshRejected()
+        assertFalse(sessionManager.canRefresh())
+
+        sessionManager.saveSession(loginResponse(activeToken = "AT2", refreshToken = "RT2"))
+        assertTrue(sessionManager.canRefresh())
+    }
+
     private fun loginResponse(
         activeToken: String,
         refreshToken: String?,
+        refreshExpiresAt: String? = null,
     ) = LoginResponse(
         id = "u1",
         firstName = "Ada",
@@ -53,10 +114,11 @@ class SessionManagerTest {
         refreshToken = refreshToken,
         email = "ada@example.com",
         roles = listOf("SURVEYOR"),
+        refreshExpiresAt = refreshExpiresAt,
     )
 }
 
-private class FakeSharedPrefsManager : SharedPrefsManager {
+internal class FakeSharedPrefsManager : SharedPrefsManager {
     override var isGuest: Boolean = false
     override var env: BackendEnvironment? = null
     override var lastSuccessfulEnv: BackendEnvironment? = null
@@ -64,6 +126,10 @@ private class FakeSharedPrefsManager : SharedPrefsManager {
     override var refreshToken: String? = null
     override var userId: String? = null
     override var lastUserName: String? = null
+    override var lastUserEmail: String? = null
+    override var refreshExpiresAtMillis: Long = -1L
+    override var expiryWarningDismissedDay: Long = -1L
+    override var refreshRejected: Boolean = false
     override var surveyLastFetchTimeMillis: Long = 0L
 
     override val isActiveTokenAvailable: Boolean
@@ -72,6 +138,10 @@ private class FakeSharedPrefsManager : SharedPrefsManager {
     override fun logout() {
         activeToken = ""
         refreshToken = ""
+        lastUserEmail = null
+        refreshExpiresAtMillis = -1
+        expiryWarningDismissedDay = -1
+        refreshRejected = false
     }
 
     override fun clear() {

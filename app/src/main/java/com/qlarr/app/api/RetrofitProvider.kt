@@ -12,8 +12,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.jackson.JacksonConverterFactory
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 object RetrofitProvider {
@@ -130,13 +132,22 @@ class AuthInterceptor(
                 if (storedToken != null && storedToken != sentToken) {
                     storedToken
                 } else {
+                    if (!sessionManager.canRefresh()) return response
                     val refreshToken = sessionManager.getRefreshToken() ?: return response
                     val activeToken = storedToken ?: return response
                     runBlocking {
                         refreshTokenUseCase(refreshToken, activeToken)
-                    }.getOrNull()
+                    }.getOrElse { error ->
+                        // A rejected refresh passes the 401 through so the UI logs out; other failures keep the tokens
+                        if (error.isRefreshRejected()) {
+                            sessionManager.markRefreshRejected()
+                            return response
+                        }
+                        response.close()
+                        throw error as? IOException ?: RefreshFailedException(error)
+                    }
                 }
-            } ?: return response
+            }
 
         response.close()
         val newRequest =
@@ -152,5 +163,11 @@ class AuthInterceptor(
         private val refreshLock = Any()
     }
 }
+
+private fun Throwable.isRefreshRejected(): Boolean = this is HttpException && code() in listOf(401, 403)
+
+class RefreshFailedException(
+    cause: Throwable,
+) : IOException(cause)
 
 private const val DUMMY_URL = "http://this-will-be-intercepted"

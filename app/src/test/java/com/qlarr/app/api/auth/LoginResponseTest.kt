@@ -50,4 +50,33 @@ class LoginResponseTest {
         assertEquals("AT1", response.activeToken)
         assertEquals("RT1", response.refreshToken)
     }
+
+    @Test
+    fun `the refresh expiry is read when present`() {
+        val response =
+            objectMapper.readValue(
+                """
+                {"id": "u1", "firstName": "Ada", "lastName": "Lovelace",
+                 "accessToken": "AT1", "refreshToken": "RT1",
+                 "refreshExpiresAt": "2027-11-29T10:15:00.000Z",
+                 "email": "ada@example.com", "roles": ["SURVEYOR"]}
+                """,
+                LoginResponse::class.java,
+            )
+        assertEquals("2027-11-29T10:15:00.000Z", response.refreshExpiresAt)
+    }
+
+    @Test
+    fun `the refresh expiry is null for older servers`() {
+        val response =
+            objectMapper.readValue(
+                """
+                {"id": "u1", "firstName": "Ada", "lastName": "Lovelace",
+                 "accessToken": "AT1", "refreshToken": "RT1",
+                 "email": "ada@example.com", "roles": ["SURVEYOR"]}
+                """,
+                LoginResponse::class.java,
+            )
+        assertNull(response.refreshExpiresAt)
+    }
 }
