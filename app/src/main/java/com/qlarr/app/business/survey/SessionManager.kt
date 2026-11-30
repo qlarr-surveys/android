@@ -56,7 +56,6 @@ class SessionManagerImpl(
         sharedPrefsManager.lastUserEmail = loginResponse.email
         sharedPrefsManager.activeToken = loginResponse.activeToken
         loginResponse.refreshToken?.let { sharedPrefsManager.refreshToken = it }
-        // Older servers don't send the expiry: assume the default hard cap from login time
         val expiresAt = loginResponse.refreshExpiresAt?.toEpochMillisOrNull()
         expiresAt?.let { sharedPrefsManager.refreshExpiresAtMillis = it }
         sharedPrefsManager.refreshRejected = false

@@ -177,10 +177,7 @@ private class FakeSessionManager(
 
     override fun getUserIdOrThrow(): String = "u1"
 
-    override fun saveSession(
-        loginResponse: LoginResponse,
-        newSession: Boolean,
-    ) {
+    override fun saveSession(loginResponse: LoginResponse) {
         storedActiveToken = loginResponse.activeToken
         loginResponse.refreshToken?.let { storedRefreshToken = it }
     }

@@ -56,14 +56,10 @@ class SessionManagerTest {
     }
 
     @Test
-    fun `a login without a server expiry assumes one year from now`() {
-        val before = System.currentTimeMillis()
-
+    fun `a login without a server expiry leaves the expiry unknown`() {
         sessionManager.saveSession(loginResponse(activeToken = "AT1", refreshToken = "RT1"))
 
-        val expiresAt = sessionManager.getRefreshExpiresAtMillis()!!
-        val oneYear = 365L * 24 * 60 * 60 * 1000
-        assertTrue(expiresAt in before + oneYear..System.currentTimeMillis() + oneYear)
+        assertNull(sessionManager.getRefreshExpiresAtMillis())
     }
 
     @Test
