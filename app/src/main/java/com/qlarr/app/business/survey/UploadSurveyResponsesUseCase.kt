@@ -6,6 +6,7 @@ import com.qlarr.app.EventBus
 import com.qlarr.app.api.survey.ResponseEvent
 import com.qlarr.app.api.survey.UploadResponseRequestData
 import com.qlarr.app.api.RefreshFailedException
+import com.qlarr.app.business.auth.SessionExpiredException
 import com.qlarr.app.business.responses.ResponseRepository
 import com.qlarr.app.db.model.Response
 import com.qlarr.app.ui.common.FileUtils
@@ -16,7 +17,8 @@ import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_STORED_FILENA
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_TYPE
 
 interface UploadSurveyResponsesUseCase {
-    suspend operator fun invoke()
+    /** Uploads every unsynced response and returns the first failure; callers decide whether to surface it. */
+    suspend operator fun invoke(): Result<Unit>
 
     suspend fun uploadSurvey(surveyId: String): Int
 
@@ -32,11 +34,11 @@ class UploadSurveyResponsesUseCaseImpl(
     private val sessionManager: SessionManager,
     private val eventBus: EventBus,
 ) : UploadSurveyResponsesUseCase {
-    override suspend fun invoke() {
+    override suspend fun invoke(): Result<Unit> {
+        if (sessionManager.isGuest()) return Result.success(Unit)
+        if (!sessionManager.canRefresh()) return Result.failure(SessionExpiredException())
+        var firstError: Exception? = null
         try {
-            if (sessionManager.isGuest() || !sessionManager.canRefresh()) {
-                return
-            }
             eventBus.emitEvent(AppEvent.UploadingResponse(true))
             surveyRepository
                 .getOfflineSurveyList()
@@ -48,12 +50,15 @@ class UploadSurveyResponsesUseCaseImpl(
                         uploadSurvey(it.id)
                     } catch (e: Exception) {
                         reportError(e)
+                        if (firstError == null) firstError = e
                     }
                 }
             eventBus.emitEvent(AppEvent.UploadingResponse(false))
         } catch (e: java.lang.Exception) {
+            if (firstError == null) firstError = e
             eventBus.emitEvent(AppEvent.UploadingResponse(false))
         }
+        return firstError?.let { Result.failure(it) } ?: Result.success(Unit)
     }
 
     override suspend fun uploadSurvey(surveyId: String): Int {
