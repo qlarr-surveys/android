@@ -3,11 +3,14 @@ package com.qlarr.app.ui.survey
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.os.Build
 import android.util.Base64
 import android.util.Log
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.RequiresApi
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.jacksonTypeRef
@@ -58,6 +61,7 @@ import kotlin.math.roundToInt
 class EMNavProcessor(
     activityContext: Context,
     private val survey: SurveyData,
+    private val onRendererGone: (() -> Boolean)? = null,
     onScriptLoaded: () -> Unit,
 ) {
     private val webView = WebView(activityContext)
@@ -106,6 +110,16 @@ class EMNavProcessor(
                         scriptLoaded = true
                         onScriptLoaded()
                     }
+                }
+
+                @RequiresApi(Build.VERSION_CODES.O)
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?,
+                ): Boolean {
+                    if (onRendererGone?.invoke() != true) return false
+                    view?.destroy()
+                    return true
                 }
             }
         loadJavaScript(engineScript().script)
