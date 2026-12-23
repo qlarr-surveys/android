@@ -12,7 +12,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcelable
-import android.os.PersistableBundle
 import android.provider.MediaStore
 import android.view.ViewGroup.LayoutParams
 import android.widget.Toast
@@ -43,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat.checkSelfPermission
+import androidx.core.os.BundleCompat
 import androidx.lifecycle.coroutineScope
 import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -59,12 +59,15 @@ import com.qlarr.app.api.survey.ResponseEvent
 import com.qlarr.app.business.parcelable
 import com.qlarr.app.business.responses.ResponseRepository
 import com.qlarr.app.business.survey.SurveyData
+import com.qlarr.app.db.ResponseDao
 import com.qlarr.app.ui.common.error.ErrorDisplayManager
 import com.qlarr.app.ui.common.theme.Colors
 import com.qlarr.app.ui.common.theme.PrimaryActionButton
 import com.qlarr.app.ui.common.theme.QlarrTheme
 import com.qlarr.app.ui.common.theme.TertiaryActionButton
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
@@ -73,20 +76,43 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 class SurveyActivity : ComponentActivity() {
-    private lateinit var responseId: String
+    @Volatile
+    private var responseId: String? = null
+
+    @Volatile
+    private var pendingOperation: PendingOperation? = null
     private var backPressedTime: Long = 0
-    private var photoUri: Uri? = null
+    private var isQuitting = false
+
+    @Volatile
+    private var isEnded = false
+
+    @Volatile
     private var qlarrWebView: QlarrWebView? = null
+
+    @Volatile
+    private var restoredSave: Job? = null
     private var currentToast: Toast? = null
 
     private lateinit var locationCallback: LocationCallback
     private var requestingLocationUpdates = false
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private val responseRepository: ResponseRepository by inject()
+    private val responseDao: ResponseDao by inject()
     private var audioServiceStarted: Boolean = false
 
     private val surveyViewModel: SurveyViewModel by viewModel { parametersOf(survey.id) }
     private val errorDisplayManager: ErrorDisplayManager by inject { parametersOf(this) }
+
+    val captureStore: CaptureStore by lazy {
+        CaptureStore(
+            applicationContext,
+            survey.id,
+            responseDao,
+            ::showMaxSizeValidation,
+            ::notifyResultCancelled,
+        )
+    }
 
     val survey: SurveyData
         get() =
@@ -108,7 +134,8 @@ class SurveyActivity : ComponentActivity() {
             }
         }
 
-        val responseIdExtra: String? = intent.getStringExtra(RESPONSE_ID)
+        responseId = intent.getStringExtra(RESPONSE_ID)
+        updateValuesFromBundle(savedInstanceState)
 
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
@@ -132,6 +159,8 @@ class SurveyActivity : ComponentActivity() {
                             ) {
                                 TertiaryActionButton(
                                     onClick = {
+                                        responseId = null
+                                        isEnded = false
                                         reloadCount++
                                     },
                                     modifier = Modifier.weight(1f),
@@ -167,7 +196,7 @@ class SurveyActivity : ComponentActivity() {
                             update = { qlarrWebView ->
                                 qlarrWebView.loadSurvey(
                                     surveyData = survey,
-                                    responseId = responseIdExtra,
+                                    responseId = responseId,
                                 )
                             },
                         )
@@ -184,6 +213,7 @@ class SurveyActivity : ComponentActivity() {
                 locationResult.lastLocation?.let {
                     if (!requestingLocationUpdates) return@let
                     stopLocationUpdates()
+                    val responseId = responseId ?: return@let
                     val event = ResponseEvent.Location(
                         it.longitude, it.latitude, LocalDateTime.now(ZoneOffset.UTC)
                     )
@@ -193,7 +223,6 @@ class SurveyActivity : ComponentActivity() {
                 }
             }
         }
-        updateValuesFromBundle(savedInstanceState)
     }
 
     private fun setupBackPress() {
@@ -203,6 +232,7 @@ class SurveyActivity : ComponentActivity() {
                 backPressedTime = t
                 showToast(R.string.press_back_to_exit)
             } else {
+                isQuitting = true
                 qlarrWebView?.saveProgressBeforeQuit()
             }
         }
@@ -212,6 +242,28 @@ class SurveyActivity : ComponentActivity() {
         this.responseId = responseId
         checkAudioAndLocationPermissionAndRecord()
         surveyViewModel.responseStarted(responseId)
+    }
+
+    suspend fun awaitRestoredSave() {
+        restoredSave?.join()
+    }
+
+    private fun deliver(
+        toPage: (QlarrWebView, PendingOperation) -> Unit,
+        toDatabase: suspend (String, PendingOperation) -> Unit,
+    ) {
+        val operation = pendingOperation ?: return notifyResultCancelled()
+        pendingOperation = null
+        val webView = qlarrWebView
+        if (webView != null && !operation.restored) return toPage(webView, operation)
+        val responseId = responseId ?: return notifyResultCancelled()
+        restoredSave =
+            CoroutineScope(Dispatchers.IO).launch {
+                toDatabase(responseId, operation)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) webView?.loadSurvey(survey, responseId)
+                }
+            }
     }
 
     private fun getCameraPermission(onGranted: () -> Unit) {
@@ -225,11 +277,18 @@ class SurveyActivity : ComponentActivity() {
     }
 
     fun onResponseEnded(responseId: String) {
+        isEnded = true
         stopRecording()
         surveyViewModel.responseEnded(responseId = responseId)
     }
 
-    fun pickFromGallery(mimeTypes: String?) {
+    fun pickFromGallery(
+        mimeTypes: String?,
+        key: String,
+        maxSizeKb: Int?,
+    ) {
+        pendingOperation =
+            PendingOperation(key, maxSizeKb, acceptedTypes = mimeTypes?.ifBlank { null })
         val intent =
             Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -255,7 +314,7 @@ class SurveyActivity : ComponentActivity() {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or
                             Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                 )
-                putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
+                putExtra(MediaStore.EXTRA_OUTPUT, pendingOperation?.captureUri)
             }
         photoLauncher.launch(intent)
     }
@@ -271,12 +330,20 @@ class SurveyActivity : ComponentActivity() {
         videoLauncher.launch(intent)
     }
 
-    fun takePhoto(uploadFileUri: Uri) {
-        photoUri = uploadFileUri
+    fun takePhoto(
+        uploadFileUri: Uri,
+        key: String,
+        maxSizeKb: Int?,
+    ) {
+        pendingOperation = PendingOperation(key, maxSizeKb, captureUri = uploadFileUri)
         getCameraPermission { takePhotoOnPermissionGranted() }
     }
 
-    fun takeVideo() {
+    fun takeVideo(
+        key: String,
+        maxSizeKb: Int?,
+    ) {
+        pendingOperation = PendingOperation(key, maxSizeKb)
         getCameraPermission { takeVideoOnPermissionGranted() }
     }
 
@@ -285,12 +352,13 @@ class SurveyActivity : ComponentActivity() {
             ActivityResultContracts.RequestPermission(),
         ) { granted ->
             if (granted) {
-                if (photoUri != null) {
+                if (pendingOperation?.captureUri != null) {
                     takePhotoOnPermissionGranted()
                 } else {
                     takeVideoOnPermissionGranted()
                 }
             } else {
+                pendingOperation = null
                 notifyPermissionDenied()
             }
         }
@@ -309,9 +377,10 @@ class SurveyActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             when (result.resultCode) {
                 RESULT_OK -> processCameraResult()
-                RESULT_CANCELED -> {
+
+                else -> {
+                    pendingOperation = null
                     notifyResultCancelled()
-                    photoUri = null
                 }
             }
         }
@@ -321,6 +390,7 @@ class SurveyActivity : ComponentActivity() {
             if (result.resultCode == RESULT_OK) {
                 processGalleryResult(result.data)
             } else {
+                pendingOperation = null
                 notifyResultCancelled()
             }
         }
@@ -330,23 +400,51 @@ class SurveyActivity : ComponentActivity() {
             if (result.resultCode == RESULT_OK) {
                 processVideoResult(result.data?.data)
             } else {
+                pendingOperation = null
                 notifyResultCancelled()
             }
         }
 
     private fun processGalleryResult(data: Intent?) {
-        data?.data?.let { uri ->
-            qlarrWebView?.onFileSelected(uri)
+        val uri = data?.data
+        if (uri == null) {
+            pendingOperation = null
+            return
         }
+        deliver(
+            toPage = { webView, operation -> webView.onFileSelected(operation, uri) },
+            toDatabase = { responseId, operation ->
+                captureStore.saveDocument(
+                    responseId,
+                    operation,
+                    uri,
+                )
+            },
+        )
     }
 
     private fun processCameraResult() {
-        photoUri = null
-        qlarrWebView?.onCameraResult()
+        deliver(
+            toPage = { webView, operation -> webView.onCameraResult(operation) },
+            toDatabase = { responseId, operation -> captureStore.savePhoto(responseId, operation) },
+        )
     }
 
     private fun processVideoResult(contentUri: Uri?) {
-        qlarrWebView?.onVideoResult(contentUri)
+        if (contentUri == null) {
+            pendingOperation = null
+            return
+        }
+        deliver(
+            toPage = { webView, operation -> webView.onVideoResult(operation, contentUri) },
+            toDatabase = { responseId, operation ->
+                captureStore.saveVideo(
+                    responseId,
+                    operation,
+                    contentUri,
+                )
+            },
+        )
     }
 
     private val barcodeLauncher =
@@ -354,13 +452,29 @@ class SurveyActivity : ComponentActivity() {
             ScanContract(),
         ) { result: ScanIntentResult ->
             if (result.contents == null) {
+                pendingOperation = null
                 notifyResultCancelled()
             } else {
-                qlarrWebView?.onBarcodeScanned(result.contents)
+                deliver(
+                    toPage = { webView, operation ->
+                        webView.onBarcodeScanned(
+                            operation,
+                            result.contents,
+                        )
+                    },
+                    toDatabase = { responseId, operation ->
+                        captureStore.saveBarcode(
+                            responseId,
+                            operation,
+                            result.contents,
+                        )
+                    },
+                )
             }
         }
 
-    fun scanBarcode() {
+    fun scanBarcode(key: String) {
+        pendingOperation = PendingOperation(key)
         val options = ScanOptions()
         options.setDesiredBarcodeFormats(ScanOptions.ONE_D_CODE_TYPES)
         options.setPrompt("Scan a barcode")
@@ -374,30 +488,33 @@ class SurveyActivity : ComponentActivity() {
         max: Int,
         compression: Boolean = false,
     ) {
-        val builder = AlertDialog.Builder(this)
-        builder.apply {
-            setTitle(R.string.max_size_exceeded)
-            setMessage(
-                getString(
-                    if (compression) R.string.max_size_exceeded_message_compression_note else R.string.max_size_exceeded_message,
-                    actual,
-                    max,
-                ),
-            )
-            setNeutralButton(
-                android.R.string.ok,
-            ) { _, _ ->
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            val builder = AlertDialog.Builder(this)
+            builder.apply {
+                setTitle(R.string.max_size_exceeded)
+                setMessage(
+                    getString(
+                        if (compression) R.string.max_size_exceeded_message_compression_note else R.string.max_size_exceeded_message,
+                        actual,
+                        max,
+                    ),
+                )
+                setNeutralButton(
+                    android.R.string.ok,
+                ) { _, _ ->
+                }
             }
+            builder.create().show()
         }
-        builder.create().show()
     }
 
     private fun notifyPermissionDenied() {
         Toast.makeText(this, R.string.permission_denied, Toast.LENGTH_SHORT).show()
     }
 
-    private fun notifyResultCancelled() {
-        Toast.makeText(this, R.string.canceled, Toast.LENGTH_SHORT).show()
+    internal fun notifyResultCancelled() {
+        runOnUiThread { Toast.makeText(this, R.string.canceled, Toast.LENGTH_SHORT).show() }
     }
 
     fun reportError(error: Throwable) {
@@ -432,11 +549,23 @@ class SurveyActivity : ComponentActivity() {
                 REQUESTING_LOCATION_UPDATES_KEY
             )
         }
+        if (savedInstanceState.containsKey(RESPONSE_ID_KEY)) {
+            responseId = savedInstanceState.getString(RESPONSE_ID_KEY)
+        }
+        pendingOperation =
+            BundleCompat
+                .getParcelable(
+                    savedInstanceState,
+                    PENDING_OPERATION_KEY,
+                    PendingOperation::class.java,
+                )?.copy(restored = true)
     }
 
-    override fun onSaveInstanceState(outState: Bundle, outPersistentState: PersistableBundle) {
+    override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(REQUESTING_LOCATION_UPDATES_KEY, requestingLocationUpdates)
-        super.onSaveInstanceState(outState, outPersistentState)
+        outState.putString(RESPONSE_ID_KEY, responseId)
+        outState.putParcelable(PENDING_OPERATION_KEY, pendingOperation)
+        super.onSaveInstanceState(outState)
     }
 
     private fun startLocationUpdates() {
@@ -458,6 +587,9 @@ class SurveyActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (!isFinishing && !isQuitting && !isEnded) {
+            qlarrWebView?.saveProgressInBackground()
+        }
         if (audioServiceStarted) {
             if (isFinishing) {
                 AudioRecordingService.stop(this)
@@ -494,6 +626,7 @@ class SurveyActivity : ComponentActivity() {
 
     private fun recordAudio() {
         if (survey.backgroundAudio) {
+            val responseId = responseId ?: return
             audioServiceStarted = true
             AudioRecordingService.start(this, survey, responseId)
         }
@@ -536,6 +669,8 @@ class SurveyActivity : ComponentActivity() {
         private const val EXTRA_SURVEY = "survey"
         private const val RESPONSE_ID = "response_id"
         private const val REQUESTING_LOCATION_UPDATES_KEY = "requesting_location_updates_key"
+        private const val RESPONSE_ID_KEY = "response_id_key"
+        private const val PENDING_OPERATION_KEY = "pending_operation_key"
 
         fun createIntent(
             context: Context,
