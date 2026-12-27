@@ -31,6 +31,7 @@ import com.qlarr.app.business.survey.SurveyData
 import com.qlarr.app.ui.common.FileUtils
 import com.qlarr.app.ui.common.error.JsErrorPayload
 import com.qlarr.app.ui.common.error.jsThrowable
+import com.qlarr.app.ui.common.error.parseTopJsFrame
 import com.qlarr.surveyengine.model.exposed.NavigationDirection
 import com.qlarr.surveyengine.model.exposed.NavigationIndex
 import com.qlarr.surveyengine.scriptengine.commonScript
@@ -66,7 +67,7 @@ constructor(
     private inline fun <T> withErrorReporting(
         method: String,
         block: () -> T,
-    ): T? =
+    ): T =
         try {
             block()
         } catch (e: Throwable) {
@@ -75,7 +76,7 @@ constructor(
                 keys = mapOf(KEY_BRIDGE_METHOD to method),
                 dedupeKey = "$method|${e::class.java.name}|${e.stackTrace.firstOrNull()}",
             )
-            null
+            throw e
         }
 
     private fun reportWebViewError(
@@ -87,6 +88,11 @@ constructor(
             return
         }
         surveyActivity?.reportSilently(throwable, keys)
+    }
+
+    override fun destroy() {
+        if (::emNavProcessor.isInitialized) emNavProcessor.destroy()
+        super.destroy()
     }
 
     fun resetFileUploadVariables() {
@@ -112,7 +118,14 @@ constructor(
             override fun onRenderProcessGone(
                 view: WebView?,
                 detail: RenderProcessGoneDetail?,
-            ): Boolean = surveyActivity?.onRendererGone(detail?.didCrash() == true) ?: false
+            ): Boolean {
+                val activity = surveyActivity ?: return false
+                if (!activity.isCurrentWebView(this@QlarrWebView)) {
+                    view?.destroy()
+                    return true
+                }
+                return activity.onRendererGone(detail?.didCrash() == true)
+            }
 
             override fun shouldInterceptRequest(
                 view: WebView?,
@@ -518,7 +531,7 @@ constructor(
                                 componentStack = parsed.componentStack,
                             ),
                         keys = mapOf(KEY_JS_ERROR_KIND to (parsed.kind ?: "unknown")),
-                        dedupeKey = "${parsed.kind}|${parsed.message}|${firstFrame(parsed.stack)}",
+                        dedupeKey = "${parsed.kind}|${parsed.message}|${parseTopJsFrame(parsed.stack) ?: parseTopJsFrame(parsed.componentStack)}",
                     )
                 } catch (_: Throwable) {
                     // never let reporting a failure become a failure of its own
@@ -532,7 +545,7 @@ constructor(
                         return survey.id
                     }
                     return ""
-                } ?: ""
+                }
             }
 
         }
@@ -612,6 +625,7 @@ constructor(
                 it.readText()
             }
         this.responseId = responseId
+        if (::emNavProcessor.isInitialized) emNavProcessor.destroy()
         emNavProcessor =
             EMNavProcessor(context, survey, onRendererGone = { surveyActivity != null }) {
                 loadDataWithBaseURL(CUSTOM_DOMAIN, data, null, null, null)
@@ -769,9 +783,6 @@ constructor(
             resetFileUploadVariables()
         }
     }
-
-    private fun firstFrame(stack: String?): String? =
-        stack?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
 
     fun saveProgressBeforeQuit() {
         loadUrlOnUiThread("javascript:autoSaveValues()")

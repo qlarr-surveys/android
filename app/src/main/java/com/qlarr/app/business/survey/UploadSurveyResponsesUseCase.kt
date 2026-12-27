@@ -15,6 +15,7 @@ import com.qlarr.app.ui.common.error.isConnectivityError
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_FILENAME
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_STORED_FILENAME
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_TYPE
+import kotlinx.coroutines.CancellationException
 
 private const val KEY_UPLOAD_SURVEY_ID = "upload_survey_id"
 
@@ -177,7 +178,9 @@ class UploadSurveyResponsesUseCaseImpl(
         throwable: Throwable?,
         keys: Map<String, String> = emptyMap(),
     ) {
-        throwable?.let { errorProcessor.reportErrorWithoutShowing(it, keys) }
+        if (throwable == null) return
+        if (throwable.isConnectivityError() || throwable is RefreshFailedException || throwable is CancellationException) return
+        errorProcessor.reportErrorWithoutShowing(throwable, keys)
     }
 
     data class FileUploadInfo(

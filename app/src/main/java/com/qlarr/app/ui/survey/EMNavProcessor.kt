@@ -66,6 +66,7 @@ class EMNavProcessor(
 ) {
     private val webView = WebView(activityContext)
     private var responseId: UUID? = null
+    private var destroyed = false
     private val qlarrDb = QlarrDb.getDatabase(activityContext)
 
     private fun getActivity(): Activity = webView.context as Activity
@@ -118,7 +119,7 @@ class EMNavProcessor(
                     detail: RenderProcessGoneDetail?,
                 ): Boolean {
                     if (onRendererGone?.invoke() != true) return false
-                    view?.destroy()
+                    destroy()
                     return true
                 }
             }
@@ -684,6 +685,8 @@ class EMNavProcessor(
     }
 
     fun destroy() {
+        if (destroyed) return
+        destroyed = true
         webView.destroy()
     }
 

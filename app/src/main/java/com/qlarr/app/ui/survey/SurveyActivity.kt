@@ -121,12 +121,12 @@ class SurveyActivity : ComponentActivity() {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
         setContent {
-            val showBottomBar by surveyViewModel.showBottomBar.collectAsState()
+            val responseCompleted by surveyViewModel.responseCompleted.collectAsState()
             val reload by surveyViewModel.reload.collectAsState()
 
             QlarrTheme {
                 Scaffold(bottomBar = {
-                    if (showBottomBar) {
+                    if (responseCompleted) {
                         BottomAppBar(
                             containerColor = Colors.White,
                             tonalElevation = 8.dp,
@@ -156,6 +156,7 @@ class SurveyActivity : ComponentActivity() {
                     }
                 }) { padding ->
                     key(reload.count) {
+                        val loadResponseId = reload.responseId ?: responseIdExtra
                         AndroidView(
                             modifier =
                                 Modifier
@@ -172,10 +173,11 @@ class SurveyActivity : ComponentActivity() {
                                     qlarrWebView = this
                                 }
                             },
+                            onRelease = { it.destroy() },
                             update = { qlarrWebView ->
                                 qlarrWebView.loadSurvey(
                                     surveyData = survey,
-                                    responseId = reload.responseId ?: responseIdExtra,
+                                    responseId = loadResponseId,
                                 )
                             },
                         )
@@ -305,11 +307,13 @@ class SurveyActivity : ComponentActivity() {
 
     private val requestRecordingPermissionsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-            if (results.all { it.value }) {
-                recordLocation()
-                recordAudio()
-            } else {
-                notifyRecordPermissionDenied()
+            when {
+                results.isEmpty() -> Unit
+                results.all { it.value } -> {
+                    recordLocation()
+                    recordAudio()
+                }
+                else -> notifyRecordPermissionDenied()
             }
         }
 
@@ -419,20 +423,28 @@ class SurveyActivity : ComponentActivity() {
         surveyViewModel.reportErrorWithoutShowing(throwable, reportingKeys + keys)
     }
 
+    fun isCurrentWebView(webView: QlarrWebView): Boolean = webView === qlarrWebView
+
     fun onRendererGone(didCrash: Boolean): Boolean {
         if (didCrash) {
             reportSilently(
                 WebViewRendererGone("WebView renderer crashed"),
                 mapOf(KEY_RENDERER_ALREADY_RECOVERED to recoveredFromRendererCrash.toString()),
             )
+        } else {
+            surveyViewModel.logReportingBreadcrumb("WebView renderer released by the system")
+        }
+        if (surveyViewModel.responseCompleted.value) {
+            finish()
+            return true
+        }
+        if (didCrash) {
             if (recoveredFromRendererCrash) {
                 showToast(R.string.response_not_auto_saved)
                 finish()
                 return true
             }
             recoveredFromRendererCrash = true
-        } else {
-            surveyViewModel.logReportingBreadcrumb("WebView renderer released by the system")
         }
         surveyViewModel.reloadAfterRendererCrash(
             if (::responseId.isInitialized) responseId else null,

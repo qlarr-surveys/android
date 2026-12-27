@@ -54,12 +54,25 @@ class ResponsesActivity : ComponentActivity() {
 
     private val errorDisplayManager: ErrorDisplayManager by inject { parametersOf(this) }
 
+    private fun createEmNavProcessor() {
+        viewModel.replaceEmNavProcessor(
+            EMNavProcessor(
+                this,
+                survey,
+                onRendererGone = {
+                    window.decorView.post { if (!isDestroyed) createEmNavProcessor() }
+                    true
+                },
+            ) {
+                viewModel.fetchResponses(survey)
+            },
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         viewModel.init(survey)
-        viewModel.emNavProcessor = EMNavProcessor(this, survey) {
-            viewModel.fetchResponses(survey)
-        }
+        createEmNavProcessor()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
