@@ -35,6 +35,9 @@
     <string name="session_conflict_unknown_user">Onbekende gebruiker</string>
     <string name="session_conflict_unknown_env">Onbekende omgeving</string>
     <string name="session_conflict_guest_env">Gastmodus</string>
+    <string name="session_expiry_warning">Je sessie verloopt op %s. Log daarvoor opnieuw in om te voorkomen dat je wordt buitengesloten.</string>
+    <string name="session_expiry_sign_in_now">Nu inloggen</string>
+    <string name="session_expiry_later">Later</string>
     <string name="validation_email_error">Voer gelieve geldig e-mailadres in te voeren</string>
     <string name="validation_psw_error">De minimale wachtwoordlengte is 8</string>
     <string name="validation_url_error">Ongeldige URL</string>

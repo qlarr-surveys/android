@@ -36,6 +36,9 @@
     <string name="session_conflict_unknown_user">Utilisateur inconnu</string>
     <string name="session_conflict_unknown_env">Environnement inconnu</string>
     <string name="session_conflict_guest_env">Mode invité</string>
+    <string name="session_expiry_warning">Votre session expire le %s. Reconnectez-vous avant cette date pour ne pas perdre l\'accès.</string>
+    <string name="session_expiry_sign_in_now">Se connecter maintenant</string>
+    <string name="session_expiry_later">Plus tard</string>
     <string name="validation_email_error">Veuillez entrer un email valide</string>
     <string name="validation_psw_error">La longueur minimale du mot de passe est de 8 caractères</string>
     <string name="validation_url_error">URL invalide</string>

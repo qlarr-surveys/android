@@ -60,6 +60,8 @@ import com.qlarr.app.ui.responses.ResponsesActivity
 import com.qlarr.app.ui.survey.SurveyActivity
 import com.qlarr.app.ui.survey.SurveyInfoActivity
 import com.qlarr.app.ui.survey.SurveyListItem
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,6 +129,13 @@ fun SurveyListScreen(viewModel: SurveyListViewModel) {
                                 fontSize = 16.sp,
                             )
                         }
+                    }
+                    state.sessionExpiresAt?.let { expiresAt ->
+                        SessionExpiryBanner(
+                            expiresAt = expiresAt,
+                            onRenew = viewModel::onRenewSessionClicked,
+                            onDismiss = viewModel::dismissExpiryWarning,
+                        )
                     }
 
                     if (!state.showLoading && state.surveyList.isEmpty()) {
@@ -306,6 +315,42 @@ fun SurveyListScreen(viewModel: SurveyListViewModel) {
                             Text(stringResource(id = android.R.string.ok))
                         }
                     },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionExpiryBanner(
+    expiresAt: Long,
+    onRenew: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val date = remember(expiresAt) { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(expiresAt)) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(0.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFF8800)),
+    ) {
+        Text(
+            modifier = Modifier.padding(start = 10.dp, top = 10.dp, end = 10.dp),
+            text = stringResource(id = R.string.session_expiry_warning, date),
+            color = Color.White,
+            fontSize = 16.sp,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(id = R.string.session_expiry_later), color = Color.White)
+            }
+            TextButton(onClick = onRenew) {
+                Text(
+                    text = stringResource(id = R.string.session_expiry_sign_in_now),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
                 )
             }
         }

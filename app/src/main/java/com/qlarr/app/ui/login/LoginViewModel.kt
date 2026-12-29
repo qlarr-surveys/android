@@ -21,6 +21,7 @@ class LoginViewModel(
     private val loginInteractor: LoginInteractor,
     private val sessionManager: SessionManager,
     errorProcessor: ErrorProcessor,
+    private val renewSession: Boolean = false,
 ) : ViewModel(),
     ErrorProcessor by errorProcessor {
     private val _loginState = MutableStateFlow(LoginState())
@@ -30,7 +31,23 @@ class LoginViewModel(
     val loginEvents = _loginEvents.asSharedFlow()
 
     init {
-        checkForPreviousSession()
+        if (renewSession) setUpRenewal() else checkForPreviousSession()
+    }
+
+    /** Sign in again while logged in: same user, same server. */
+    private fun setUpRenewal() {
+        _loginState.update {
+            it.copy(
+                selection = PRIVATE,
+                lockedToPreviousEnv = true,
+                previousSession =
+                    PreviousSessionInfo(
+                        userName = sessionManager.getPreviousUserName(),
+                        environment = sessionManager.env(),
+                    ),
+                prefilledEmail = sessionManager.getUserEmail().orEmpty(),
+            )
+        }
     }
 
     private fun checkForPreviousSession() {
@@ -72,7 +89,7 @@ class LoginViewModel(
                     sessionManager.saveEnv(BackendEnvironment.Private(trimmedUrl))
                 }
                 try {
-                    val response = loginInteractor.login(trimmedEmail, trimmedPsw)
+                    val response = loginInteractor.login(trimmedEmail, trimmedPsw, renewSession)
                     if (response.roles.any { role ->
                             listOf(
                                 Roles.SUPER_ADMIN,
@@ -120,7 +137,11 @@ class LoginViewModel(
     }
 
     fun onBackPressed() {
-        if (_loginState.value.lockedToPreviousEnv) {
+        if (renewSession) {
+            viewModelScope.launch {
+                _loginEvents.emit(LoginEvents.Exit)
+            }
+        } else if (_loginState.value.lockedToPreviousEnv) {
             _loginState.update { it.copy(showSessionConflictDialog = true) }
         } else if (_loginState.value.selection != EnvSelection.NONE) {
             _loginState.update { it.copy(selection = EnvSelection.NONE) }
@@ -178,7 +199,8 @@ class LoginViewModel(
         val inputValidation: InputValidation = InputValidation(),
         val previousSession: PreviousSessionInfo? = null,
         val showSessionConflictDialog: Boolean = false,
-        val lockedToPreviousEnv: Boolean = false
+        val lockedToPreviousEnv: Boolean = false,
+        val prefilledEmail: String = "",
     )
 }
 

@@ -35,6 +35,9 @@
     <string name="session_conflict_unknown_user">Usuário desconhecido</string>
     <string name="session_conflict_unknown_env">Ambiente desconhecido</string>
     <string name="session_conflict_guest_env">Modo convidado</string>
+    <string name="session_expiry_warning">Sua sessão expira em %s. Entre novamente antes dessa data para não perder o acesso.</string>
+    <string name="session_expiry_sign_in_now">Entrar agora</string>
+    <string name="session_expiry_later">Mais tarde</string>
     <string name="validation_email_error">Por favor, insira um e-mail válido</string>
     <string name="validation_psw_error">O comprimento mínimo da senha é 8</string>
     <string name="validation_url_error">URL inválida</string>
