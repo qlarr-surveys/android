@@ -602,7 +602,7 @@ class EMNavProcessor(
             startDate = current.startDate,
             submitDate =
                 if (result.navigationIndex is NavigationIndex.End) {
-                    LocalDateTime.now(ZoneOffset.UTC)
+                    current.submitDate ?: LocalDateTime.now(ZoneOffset.UTC)
                 } else {
                     current.submitDate
                 },

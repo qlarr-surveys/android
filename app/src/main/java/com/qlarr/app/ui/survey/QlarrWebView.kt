@@ -200,10 +200,11 @@ constructor(
             navigateRequest,
             object : NavigationListener {
                 override fun onSuccess(apiNavigationOutput: ApiNavigationOutput) {
-                    if (navigateRequest.navigationDirection == NavigationDirection.Resume) {
-                        surveyActivity?.onResponseStarted(apiNavigationOutput.responseId.toString())
-                    } else if (apiNavigationOutput.navigationIndex is NavigationIndex.End) {
-                        surveyActivity?.onResponseEnded(apiNavigationOutput.responseId.toString())
+                    val responseId = apiNavigationOutput.responseId.toString()
+                    if (apiNavigationOutput.navigationIndex is NavigationIndex.End) {
+                        surveyActivity?.onResponseEnded(responseId)
+                    } else if (navigateRequest.navigationDirection == NavigationDirection.Resume) {
+                        surveyActivity?.onResponseStarted(responseId)
                     }
                     val string = mapper.writeValueAsString(apiNavigationOutput)
 
