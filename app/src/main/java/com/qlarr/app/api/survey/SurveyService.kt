@@ -2,7 +2,6 @@ package com.qlarr.app.api.survey
 
 import okhttp3.MultipartBody
 import okhttp3.ResponseBody
-import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Multipart
@@ -36,7 +35,7 @@ interface SurveyService {
         @Path("responseId") responseId: String,
         @Path("fileName") fileName: String,
         @Part file: MultipartBody.Part
-    ): Response<Unit>
+    )
 
     @POST("survey/{surveyId}/offline/response/{responseId}/upload/{fileName}/exists")
     suspend fun fileExists(
