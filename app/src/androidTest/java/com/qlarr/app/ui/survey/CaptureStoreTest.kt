@@ -225,4 +225,55 @@ class CaptureStoreTest {
         assertNothingAttached("Q1")
         assertEquals(1, discarded)
     }
+
+    @Test
+    fun newPhotoReplacesThePreviousCapture() {
+        val previous = responseFile("photo-old").apply { writeBytes(ByteArray(10)) }
+        insertResponse(
+            mapOf(
+                "Q1.value" to
+                    mapOf(
+                        "stored_filename" to "photo-old",
+                        "filename" to "captured-image.jpg",
+                    ),
+            ),
+        )
+        val photo = responseFile("photo-new").apply { writeBytes(ByteArray(2048)) }
+        runBlocking {
+            store.savePhoto(
+                responseId,
+                PendingOperation("Q1", captureUri = uriOf(photo)),
+            )
+        }
+        assertEquals("photo-new", savedFile("Q1")?.get("stored_filename"))
+        assertEquals(2048, savedFile("Q1")?.get("size"))
+        assertFalse(previous.exists())
+    }
+
+    @Test
+    fun emptyVideoIsDiscarded() {
+        val uri = sourceFile("empty.mp4", sizeKb = 0)
+        runBlocking { store.saveVideo(responseId, PendingOperation("Q1"), uri) }
+        assertNothingAttached("Q1")
+        assertEquals(1, discarded)
+    }
+
+    @Test
+    fun oversizedVideoWithNoDeclaredSizeIsRejectedAfterTheCopy() {
+        val responses = responseFile("probe").parentFile!!
+        val source =
+            FileUtils
+                .getResourceFile(context, "no-declared-size.mp4", surveyId)
+                .apply { writeBytes(ByteArray(30 * 1024)) }
+        runBlocking {
+            store.saveVideo(
+                responseId,
+                PendingOperation("Q1", maxSizeKb = 10),
+                Uri.fromFile(source),
+            )
+        }
+        assertNothingAttached("Q1")
+        assertEquals(listOf(Triple(30, 10, false)), tooLarge)
+        assertEquals(emptyList<String>(), responses.list()!!.toList())
+    }
 }
