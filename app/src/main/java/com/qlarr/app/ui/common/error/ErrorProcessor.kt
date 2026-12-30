@@ -121,11 +121,15 @@ fun Throwable.isConnectivityError(): Boolean =
         else -> false
     }
 
+fun Throwable?.serverErrorMessage(): String? {
+    val body = (this as? HttpException)?.response()?.errorBody() ?: return null
+    return runCatching { body.source().peek().readUtf8() }.getOrNull()?.ifBlank { null }
+}
+
 fun Throwable?.isAlreadySynced(): Boolean {
     val http = this as? HttpException ?: return false
     if (http.code() != 400) return false
-    val body = runCatching { http.response()?.errorBody()?.string() }.getOrNull()
-    return body?.contains("ResponseAlreadySyncedException") == true
+    return http.serverErrorMessage()?.contains("ResponseAlreadySyncedException") == true
 }
 
 sealed class ProcessedError(val titleRes: Int, val messageRes: Int) {

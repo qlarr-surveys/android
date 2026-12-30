@@ -12,12 +12,14 @@ import com.qlarr.app.ui.common.FileUtils
 import com.qlarr.app.ui.common.error.ErrorProcessor
 import com.qlarr.app.ui.common.error.isAlreadySynced
 import com.qlarr.app.ui.common.error.isConnectivityError
+import com.qlarr.app.ui.common.error.serverErrorMessage
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_FILENAME
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_STORED_FILENAME
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_TYPE
 import kotlinx.coroutines.CancellationException
 
 private const val KEY_UPLOAD_SURVEY_ID = "upload_survey_id"
+private const val KEY_UPLOAD_SERVER_ERROR = "upload_server_error"
 
 interface UploadSurveyResponsesUseCase {
     suspend operator fun invoke()
@@ -180,7 +182,10 @@ class UploadSurveyResponsesUseCaseImpl(
     ) {
         if (throwable == null) return
         if (throwable.isConnectivityError() || throwable is RefreshFailedException || throwable is CancellationException) return
-        errorProcessor.reportErrorWithoutShowing(throwable, keys)
+        errorProcessor.reportErrorWithoutShowing(
+            throwable,
+            keys + (KEY_UPLOAD_SERVER_ERROR to throwable.serverErrorMessage().orEmpty()),
+        )
     }
 
     data class FileUploadInfo(
