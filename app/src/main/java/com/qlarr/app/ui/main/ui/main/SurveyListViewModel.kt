@@ -16,7 +16,9 @@ import com.qlarr.app.business.survey.SurveyRepository
 import com.qlarr.app.storage.DownloadManager
 import com.qlarr.app.storage.DownloadState
 import com.qlarr.app.ui.common.error.ErrorProcessor
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -39,7 +41,8 @@ class SurveyListViewModel(
 ) : ViewModel(),
     ErrorProcessor by errorProcessor {
     private val _firstLoad = MutableStateFlow(true)
-    private val _isFetching = MutableStateFlow(false)
+    @Volatile private var fetchJob: Job? = null
+    private var fetchIsExplicit = false
     private val _state =
         MutableStateFlow(State(showLoading = true, isGuest = sharedPrefsManager.isGuest))
     val state = _state.asStateFlow()
@@ -100,49 +103,71 @@ class SurveyListViewModel(
 
     fun syncData() {
         refreshExpiryWarning()
+        // The first load of a session (after login or a cold start) is explicit; later resumes are implicit and fail silently
+        val explicit = _firstLoad.value
         if (!sessionManager.isGuest() && !sessionManager.canRefresh()) {
-            viewModelScope.launch { processError(SessionExpiredException()) }
+            if (explicit) {
+                _firstLoad.value = false
+                // Can't reach the server; show the offline list so the user can keep working after "Later"
+                viewModelScope.launch(Dispatchers.IO) {
+                    val offlineSurveys = surveyRepository.getOfflineSurveyList()
+                    _state.update { it.copy(surveyList = offlineSurveys, showLoading = false) }
+                    processError(SessionExpiredException())
+                }
+            }
             return
         }
-        if (_firstLoad.value ||
+        if (explicit ||
             System.currentTimeMillis() - sharedPrefsManager.surveyLastFetchTimeMillis > SIX_HOURS_MILLIS
         ) {
-            fetchSurveyList(false)
+            fetchSurveyList(triggeredByUser = explicit)
         }
         uploadSurveyResponses()
     }
 
     fun fetchSurveyList(triggeredByUser: Boolean) {
-        if (_isFetching.value) return
-        _isFetching.value = true
-        viewModelScope.launch(Dispatchers.IO) {
-            _state.update { _state.value.copy(showLoading = _firstLoad.value || triggeredByUser) }
-            _firstLoad.value = false
-            surveyRepository
-                .getSurveyList()
-                .catch {
-                    if (triggeredByUser) {
-                        processError(it)
-                    }
-                }.collect { list ->
-                    _state.update {
-                        _state.value.copy(
-                            surveyList =
-                                list.map { survey ->
-                                    survey.copy(
-                                        isSyncing =
-                                            _state.value.surveyList
-                                                .firstOrNull { it.id == survey.id }
-                                                ?.isSyncing == true,
-                                    )
-                                },
-                        )
-                    }
-                    sharedPrefsManager.surveyLastFetchTimeMillis = System.currentTimeMillis()
-                }
-            _state.update { _state.value.copy(showLoading = false) }
-            _isFetching.value = false
+        // An explicit refresh replaces a running implicit one; otherwise the running fetch wins
+        if (fetchJob?.isActive == true) {
+            if (!triggeredByUser || fetchIsExplicit) return
+            fetchJob?.cancel()
         }
+        fetchIsExplicit = triggeredByUser
+        // Started lazily so fetchJob is assigned before the body can reach its finally check
+        val job = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            try {
+                _state.update { _state.value.copy(showLoading = _firstLoad.value || triggeredByUser) }
+                _firstLoad.value = false
+                surveyRepository
+                    .getSurveyList()
+                    .catch {
+                        if (triggeredByUser) {
+                            processError(it)
+                        }
+                    }.collect { list ->
+                        _state.update {
+                            _state.value.copy(
+                                surveyList =
+                                    list.map { survey ->
+                                        survey.copy(
+                                            isSyncing =
+                                                _state.value.surveyList
+                                                    .firstOrNull { it.id == survey.id }
+                                                    ?.isSyncing == true,
+                                        )
+                                    },
+                            )
+                        }
+                        sharedPrefsManager.surveyLastFetchTimeMillis = System.currentTimeMillis()
+                    }
+            } finally {
+                // A cancelled fetch leaves the loading state to the one that replaced it
+                if (fetchJob == coroutineContext[Job]) {
+                    _state.update { _state.value.copy(showLoading = false) }
+                }
+            }
+        }
+        fetchJob = job
+        job.start()
     }
 
     fun downloadSurveyForOffline(surveyData: SurveyData) {
@@ -212,13 +237,6 @@ class SurveyListViewModel(
     fun logout() {
         viewModelScope.launch(Dispatchers.IO) {
             logoutUseCase(clearAllData = true)
-            _uiEvents.emit(UiEvents.GoToLogin)
-        }
-    }
-
-    fun sessionExpiredLogout() {
-        viewModelScope.launch(Dispatchers.IO) {
-            logoutUseCase(clearAllData = false)
             _uiEvents.emit(UiEvents.GoToLogin)
         }
     }

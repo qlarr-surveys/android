@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 class ResponsesViewModel(
     application: Application,
@@ -50,6 +51,8 @@ class ResponsesViewModel(
 ) : AndroidViewModel(application),
     ErrorProcessor by errorProcessor {
     private lateinit var surveyData: SurveyData
+    private val syncTriggerId = UUID.randomUUID().toString()
+
     private val _responsesScreenData = MutableStateFlow(ResponsesScreenState())
     val responsesScreenData = _responsesScreenData.asStateFlow()
     lateinit var emNavProcessor: EMNavProcessor
@@ -120,6 +123,10 @@ class ResponsesViewModel(
 
                     event is AppEvent.UploadingResponse -> {
                         _responsesScreenData.update { it.copy(isSyncing = event.uploading) }
+                    }
+
+                    event is AppEvent.SyncFailed && event.triggerId == syncTriggerId -> {
+                        processError(event.error)
                     }
                 }
             }
@@ -425,7 +432,7 @@ class ResponsesViewModel(
     fun syncAll() {
         viewModelScope.launch(Dispatchers.IO) {
             if (surveyRepository.shouldSync()) {
-                backgroundSync.startSurveySync()
+                backgroundSync.startSurveySync(syncTriggerId)
             }
         }
     }

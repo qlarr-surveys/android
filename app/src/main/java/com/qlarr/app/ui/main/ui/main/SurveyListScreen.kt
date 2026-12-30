@@ -29,12 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,7 +48,6 @@ import com.qlarr.app.R
 import com.qlarr.app.business.ByteSize
 import com.qlarr.app.business.formatBytes
 import com.qlarr.app.storage.DownloadState
-import com.qlarr.app.ui.common.error.ProcessedError
 import com.qlarr.app.ui.common.theme.Colors
 import com.qlarr.app.ui.common.theme.QlarrTheme
 import com.qlarr.app.ui.common.theme.QlarrTopBar
@@ -72,14 +68,6 @@ fun SurveyListScreen(viewModel: SurveyListViewModel) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val columns = if (configuration.orientation == Configuration.ORIENTATION_PORTRAIT) 1 else 2
-
-    var errorDialogState by remember { mutableStateOf<ProcessedError?>(null) }
-
-    LaunchedEffect(Unit) {
-        viewModel.errors.collect { error ->
-            errorDialogState = error
-        }
-    }
 
     LifecycleResumeEffect(Unit) {
         viewModel.syncData()
@@ -292,29 +280,6 @@ fun SurveyListScreen(viewModel: SurveyListViewModel) {
                     hasUnsyncedResponses = dialog.hasUnsynced,
                     onConfirmation = { viewModel.logout() },
                     onDismiss = { viewModel.dismissLogoutDialog() },
-                )
-            }
-
-            errorDialogState?.let { error ->
-                val isAuthError = error is ProcessedError.AuthError
-                AlertDialog(
-                    onDismissRequest = {
-                        if (!isAuthError) {
-                            errorDialogState = null
-                        }
-                    },
-                    title = { Text(text = stringResource(id = error.titleRes)) },
-                    text = { Text(text = stringResource(id = error.messageRes)) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            errorDialogState = null
-                            if (isAuthError) {
-                                viewModel.sessionExpiredLogout()
-                            }
-                        }) {
-                            Text(stringResource(id = android.R.string.ok))
-                        }
-                    },
                 )
             }
         }

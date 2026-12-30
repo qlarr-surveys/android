@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.UnknownHostException
+import java.util.UUID
 
 class SurveyInfoViewModel(
     private val surveyRepository: SurveyRepository,
@@ -31,6 +32,8 @@ class SurveyInfoViewModel(
     val state = _state.asStateFlow()
 
     private var started = false
+
+    private val syncTriggerId = UUID.randomUUID().toString()
 
     fun start(initial: SurveyData) {
         if (started) return
@@ -66,6 +69,9 @@ class SurveyInfoViewModel(
                         _state.update { it?.copy(isSyncing = true) }
                     }
                     is AppEvent.UploadingResponse -> _state.update { it?.copy(isSyncing = event.uploading) }
+                    is AppEvent.SyncFailed -> {
+                        if (event.triggerId == syncTriggerId) processError(event.error)
+                    }
                     else -> Unit
                 }
             }
@@ -113,7 +119,7 @@ class SurveyInfoViewModel(
                 return@launch
             }
             if (surveyRepository.shouldSync()) {
-                backgroundSync.startSurveySync()
+                backgroundSync.startSurveySync(syncTriggerId)
             }
         }
     }
