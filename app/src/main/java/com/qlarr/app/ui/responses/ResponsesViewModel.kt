@@ -52,7 +52,15 @@ class ResponsesViewModel(
     private lateinit var surveyData: SurveyData
     private val _responsesScreenData = MutableStateFlow(ResponsesScreenState())
     val responsesScreenData = _responsesScreenData.asStateFlow()
+    private var initialized = false
+
     lateinit var emNavProcessor: EMNavProcessor
+        private set
+
+    fun replaceEmNavProcessor(processor: EMNavProcessor) {
+        if (::emNavProcessor.isInitialized) emNavProcessor.destroy()
+        emNavProcessor = processor
+    }
     private var currentPage: Int = 0
 
     private var ordinalById: Map<String, Int> = emptyMap()
@@ -98,6 +106,8 @@ class ResponsesViewModel(
     )
 
     fun init(surveyData: SurveyData) {
+        if (initialized) return
+        initialized = true
         this.surveyData = surveyData
         viewModelScope.launch(Dispatchers.IO) {
             eventBus.events.collect { event ->

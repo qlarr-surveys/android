@@ -22,11 +22,22 @@ class SurveyViewModel(
     errorProcessor: ErrorProcessor,
 ) : ViewModel(),
     ErrorProcessor by errorProcessor {
-    private val _showBottomBar = MutableStateFlow<Boolean>(false)
-    val showBottomBar = _showBottomBar.asStateFlow()
+    private val _responseCompleted = MutableStateFlow<Boolean>(false)
+    val responseCompleted = _responseCompleted.asStateFlow()
+
+    private val _reload = MutableStateFlow(WebViewReload())
+    val reload = _reload.asStateFlow()
+
+    fun repeatSurvey() {
+        _reload.update { WebViewReload(it.count + 1, null) }
+    }
+
+    fun reloadAfterRendererCrash(responseId: String?) {
+        _reload.update { WebViewReload(it.count + 1, responseId) }
+    }
 
     fun responseEnded(responseId: String) {
-        _showBottomBar.update { true }
+        _responseCompleted.update { true }
         viewModelScope.launch(Dispatchers.IO) {
             eventBus.emitEvent(
                 ResponseEnded(
@@ -41,7 +52,7 @@ class SurveyViewModel(
     }
 
     fun responseStarted(responseId: String) {
-        _showBottomBar.update { false }
+        _responseCompleted.update { false }
         viewModelScope.launch(Dispatchers.IO) {
             eventBus.emitEvent(
                 AppEvent.ResponseStarted(
@@ -58,3 +69,8 @@ class SurveyViewModel(
         }
     }
 }
+
+data class WebViewReload(
+    val count: Int = 0,
+    val responseId: String? = null,
+)

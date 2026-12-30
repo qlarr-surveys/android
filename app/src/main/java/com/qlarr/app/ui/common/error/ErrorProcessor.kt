@@ -1,5 +1,6 @@
 package com.qlarr.app.ui.common.error
 
+import android.util.Log
 import com.qlarr.app.R
 import com.qlarr.app.api.RefreshFailedException
 import com.qlarr.app.business.auth.DifferentUserException
@@ -20,6 +21,14 @@ interface ErrorProcessor {
     suspend fun processError(throwable: Throwable)
     suspend fun processLoginError(throwable: Throwable)
     suspend fun roleNotSupported()
+
+    fun reportErrorWithoutShowing(
+        throwable: Throwable,
+        keys: Map<String, String> = emptyMap(),
+    )
+
+    fun logReportingBreadcrumb(message: String)
+
     val errors: SharedFlow<ProcessedError>
 }
 
@@ -75,12 +84,27 @@ class ErrorProcessorImpl(private val connectivityChecker: ConnectivityChecker) :
         _errors.emit(ProcessedError.NoOfflineRole)
     }
 
+    override fun reportErrorWithoutShowing(
+        throwable: Throwable,
+        keys: Map<String, String>,
+    ) {
+        Log.e(TAG, keys.toString(), throwable)
+    }
+
+    override fun logReportingBreadcrumb(message: String) {
+        Log.i(TAG, message)
+    }
+
     private fun processHttpException(throwable: HttpException): ProcessedError {
         return when (throwable.code()) {
             401 -> ProcessedError.AuthError
             404 -> ProcessedError.NotFound
             else -> ProcessedError.GeneralError
         }
+    }
+
+    companion object {
+        private const val TAG = "ErrorProcessor"
     }
 }
 
@@ -97,11 +121,15 @@ fun Throwable.isConnectivityError(): Boolean =
         else -> false
     }
 
+fun Throwable?.serverErrorMessage(): String? {
+    val body = (this as? HttpException)?.response()?.errorBody() ?: return null
+    return runCatching { body.source().peek().readUtf8() }.getOrNull()?.ifBlank { null }
+}
+
 fun Throwable?.isAlreadySynced(): Boolean {
     val http = this as? HttpException ?: return false
     if (http.code() != 400) return false
-    val body = runCatching { http.response()?.errorBody()?.string() }.getOrNull()
-    return body?.contains("ResponseAlreadySyncedException") == true
+    return http.serverErrorMessage()?.contains("ResponseAlreadySyncedException") == true
 }
 
 sealed class ProcessedError(val titleRes: Int, val messageRes: Int) {

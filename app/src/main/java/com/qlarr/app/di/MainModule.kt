@@ -42,6 +42,7 @@ val mainModule =
                 get(),
                 get(),
                 get(),
+                get(),
             )
         }
         single<DownloadManager> { DownloadManagerImpl(get(named("appContext")), get()) }

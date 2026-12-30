@@ -36,9 +36,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -58,8 +55,10 @@ import com.qlarr.app.R
 import com.qlarr.app.api.survey.ResponseEvent
 import com.qlarr.app.business.parcelable
 import com.qlarr.app.business.responses.ResponseRepository
+import com.qlarr.app.business.settings.SharedPrefsManager
 import com.qlarr.app.business.survey.SurveyData
 import com.qlarr.app.ui.common.error.ErrorDisplayManager
+import com.qlarr.app.ui.common.error.WebViewRendererGone
 import com.qlarr.app.ui.common.theme.Colors
 import com.qlarr.app.ui.common.theme.PrimaryActionButton
 import com.qlarr.app.ui.common.theme.QlarrTheme
@@ -83,7 +82,16 @@ class SurveyActivity : ComponentActivity() {
     private var requestingLocationUpdates = false
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private val responseRepository: ResponseRepository by inject()
+    private val sharedPrefsManager: SharedPrefsManager by inject()
     private var audioServiceStarted: Boolean = false
+    private var recoveredFromRendererCrash = false
+
+    private val reportingKeys: Map<String, String> by lazy {
+        mapOf(
+            "survey_id" to survey.id,
+            "guest_mode" to sharedPrefsManager.isGuest.toString(),
+        )
+    }
 
     private val surveyViewModel: SurveyViewModel by viewModel { parametersOf(survey.id) }
     private val errorDisplayManager: ErrorDisplayManager by inject { parametersOf(this) }
@@ -113,12 +121,12 @@ class SurveyActivity : ComponentActivity() {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
         setContent {
-            val showBottomBar by surveyViewModel.showBottomBar.collectAsState()
-            var reloadCount by remember { mutableIntStateOf(0) }
+            val responseCompleted by surveyViewModel.responseCompleted.collectAsState()
+            val reload by surveyViewModel.reload.collectAsState()
 
             QlarrTheme {
                 Scaffold(bottomBar = {
-                    if (showBottomBar) {
+                    if (responseCompleted) {
                         BottomAppBar(
                             containerColor = Colors.White,
                             tonalElevation = 8.dp,
@@ -132,7 +140,7 @@ class SurveyActivity : ComponentActivity() {
                             ) {
                                 TertiaryActionButton(
                                     onClick = {
-                                        reloadCount++
+                                        surveyViewModel.repeatSurvey()
                                     },
                                     modifier = Modifier.weight(1f),
                                     textRes = R.string.survey_end_repeat,
@@ -147,7 +155,8 @@ class SurveyActivity : ComponentActivity() {
                         }
                     }
                 }) { padding ->
-                    key(reloadCount) {
+                    key(reload.count) {
+                        val loadResponseId = reload.responseId ?: responseIdExtra
                         AndroidView(
                             modifier =
                                 Modifier
@@ -164,10 +173,11 @@ class SurveyActivity : ComponentActivity() {
                                     qlarrWebView = this
                                 }
                             },
+                            onRelease = { it.destroy() },
                             update = { qlarrWebView ->
                                 qlarrWebView.loadSurvey(
                                     surveyData = survey,
-                                    responseId = responseIdExtra,
+                                    responseId = loadResponseId,
                                 )
                             },
                         )
@@ -244,7 +254,7 @@ class SurveyActivity : ComponentActivity() {
         try {
             galleryLauncher.launch(intent)
         } catch (e: ActivityNotFoundException) {
-            e.printStackTrace()
+            reportSilently(e)
         }
     }
 
@@ -297,11 +307,13 @@ class SurveyActivity : ComponentActivity() {
 
     private val requestRecordingPermissionsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-            if (results.all { it.value }) {
-                recordLocation()
-                recordAudio()
-            } else {
-                notifyRecordPermissionDenied()
+            when {
+                results.isEmpty() -> Unit
+                results.all { it.value } -> {
+                    recordLocation()
+                    recordAudio()
+                }
+                else -> notifyRecordPermissionDenied()
             }
         }
 
@@ -404,7 +416,44 @@ class SurveyActivity : ComponentActivity() {
         surveyViewModel.reportError(error)
     }
 
+    fun reportSilently(
+        throwable: Throwable,
+        keys: Map<String, String> = emptyMap(),
+    ) {
+        surveyViewModel.reportErrorWithoutShowing(throwable, reportingKeys + keys)
+    }
+
+    fun isCurrentWebView(webView: QlarrWebView): Boolean = webView === qlarrWebView
+
+    fun onRendererGone(didCrash: Boolean): Boolean {
+        if (didCrash) {
+            reportSilently(
+                WebViewRendererGone("WebView renderer crashed"),
+                mapOf(KEY_RENDERER_ALREADY_RECOVERED to recoveredFromRendererCrash.toString()),
+            )
+        } else {
+            surveyViewModel.logReportingBreadcrumb("WebView renderer released by the system")
+        }
+        if (surveyViewModel.responseCompleted.value) {
+            finish()
+            return true
+        }
+        if (didCrash) {
+            if (recoveredFromRendererCrash) {
+                showToast(R.string.response_not_auto_saved)
+                finish()
+                return true
+            }
+            recoveredFromRendererCrash = true
+        }
+        surveyViewModel.reloadAfterRendererCrash(
+            if (::responseId.isInitialized) responseId else null,
+        )
+        return true
+    }
+
     fun reportErrorWithAutoSave(error: Throwable) {
+        reportSilently(error, mapOf(KEY_FAILURE_STAGE to STAGE_AUTOSAVE_ON_QUIT))
         showToast(R.string.response_not_auto_saved)
         finish()
     }
@@ -532,6 +581,9 @@ class SurveyActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val KEY_RENDERER_ALREADY_RECOVERED = "renderer_already_recovered"
+        private const val KEY_FAILURE_STAGE = "failure_stage"
+        private const val STAGE_AUTOSAVE_ON_QUIT = "autosave_on_quit"
         private const val TAG = "SurveyActivity"
         private const val EXTRA_SURVEY = "survey"
         private const val RESPONSE_ID = "response_id"

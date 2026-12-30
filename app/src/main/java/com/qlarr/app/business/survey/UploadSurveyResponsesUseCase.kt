@@ -9,11 +9,17 @@ import com.qlarr.app.api.RefreshFailedException
 import com.qlarr.app.business.responses.ResponseRepository
 import com.qlarr.app.db.model.Response
 import com.qlarr.app.ui.common.FileUtils
+import com.qlarr.app.ui.common.error.ErrorProcessor
 import com.qlarr.app.ui.common.error.isAlreadySynced
 import com.qlarr.app.ui.common.error.isConnectivityError
+import com.qlarr.app.ui.common.error.serverErrorMessage
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_FILENAME
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_STORED_FILENAME
 import com.qlarr.app.ui.responses.ResponsesViewModel.Companion.KEY_TYPE
+import kotlinx.coroutines.CancellationException
+
+private const val KEY_UPLOAD_SURVEY_ID = "upload_survey_id"
+private const val KEY_UPLOAD_SERVER_ERROR = "upload_server_error"
 
 interface UploadSurveyResponsesUseCase {
     suspend operator fun invoke()
@@ -31,6 +37,7 @@ class UploadSurveyResponsesUseCaseImpl(
     private val surveyRepository: SurveyRepository,
     private val sessionManager: SessionManager,
     private val eventBus: EventBus,
+    private val errorProcessor: ErrorProcessor,
 ) : UploadSurveyResponsesUseCase {
     override suspend fun invoke() {
         try {
@@ -47,11 +54,12 @@ class UploadSurveyResponsesUseCaseImpl(
                     try {
                         uploadSurvey(it.id)
                     } catch (e: Exception) {
-                        reportError(e)
+                        reportError(e, mapOf(KEY_UPLOAD_SURVEY_ID to it.id))
                     }
                 }
             eventBus.emitEvent(AppEvent.UploadingResponse(false))
         } catch (e: java.lang.Exception) {
+            reportError(e)
             eventBus.emitEvent(AppEvent.UploadingResponse(false))
         }
     }
@@ -131,7 +139,7 @@ class UploadSurveyResponsesUseCaseImpl(
                     )
                     file.delete()
                 } else {
-                    reportError(IllegalStateException("File not found: $filename"))
+                    reportError(IllegalStateException("File not found: ${filename.storedFileName}"))
                 }
             }
 
@@ -168,8 +176,16 @@ class UploadSurveyResponsesUseCaseImpl(
         }
     }
 
-    private fun reportError(throwable: Throwable?) {
-        throwable?.printStackTrace()
+    private fun reportError(
+        throwable: Throwable?,
+        keys: Map<String, String> = emptyMap(),
+    ) {
+        if (throwable == null) return
+        if (throwable.isConnectivityError() || throwable is RefreshFailedException || throwable is CancellationException) return
+        errorProcessor.reportErrorWithoutShowing(
+            throwable,
+            keys + (KEY_UPLOAD_SERVER_ERROR to throwable.serverErrorMessage().orEmpty()),
+        )
     }
 
     data class FileUploadInfo(
