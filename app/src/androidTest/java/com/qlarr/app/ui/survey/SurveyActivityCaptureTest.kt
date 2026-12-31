@@ -199,6 +199,18 @@ class SurveyActivityCaptureTest {
     }
 
     @Test
+    fun photoThatCannotBeCompressedStaysOnTheResponse() {
+        stubCamera(MediaStore.ACTION_IMAGE_CAPTURE, null)
+        launchSurvey().use { scenario ->
+            val photo = responseFile("undecodable-photo").apply { writeBytes(ByteArray(30 * 1024)) }
+            scenario.onActivity { it.takePhoto(uriOf(photo), "Q1", 10) }
+            val saved = awaitSavedFile("Q1")
+            assertEquals("undecodable-photo", saved?.get("stored_filename"))
+            assertEquals(30 * 1024, saved?.get("size"))
+        }
+    }
+
+    @Test
     fun photoStaysOnTheResponseAcrossARecreation() {
         stubCamera(MediaStore.ACTION_IMAGE_CAPTURE, null)
         launchSurvey().use { scenario ->

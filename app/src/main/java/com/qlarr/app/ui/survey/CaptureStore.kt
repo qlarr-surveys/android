@@ -9,6 +9,7 @@ import com.qlarr.app.db.model.Response.Companion.STORED_FILENAME_KEY
 import com.qlarr.app.ui.common.FileUtils
 import id.zelory.compressor.Compressor
 import id.zelory.compressor.constraint.destination
+import id.zelory.compressor.constraint.resolution
 import id.zelory.compressor.constraint.size
 import java.net.URLConnection
 import java.util.UUID
@@ -33,10 +34,16 @@ class CaptureStore(
             val file = FileUtils.getResponseFile(context, storedFilename, surveyId, responseId)
             check(file.length() > 0L) { "the captured photo is empty" }
             if (isTooLarge(file.length(), operation.maxSizeKb, compression = true)) {
-                Compressor.compress(context, file) {
-                    size(operation.maxSizeKb!! * 1024L)
-                    destination(file)
+                try {
+                    Compressor.compress(context, file) {
+                        resolution(MAX_DIMENSION, MAX_DIMENSION)
+                        size(operation.maxSizeKb!! * 1024L)
+                        destination(file)
+                    }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "compressing the captured photo failed", e)
                 }
+                check(file.length() > 0L) { "compressing the captured photo emptied it" }
             }
             responseDao.saveFileResponse(
                 context = context,
@@ -139,6 +146,7 @@ class CaptureStore(
 
     companion object {
         private const val TAG = "CaptureStore"
+        private const val MAX_DIMENSION = 1024
     }
 }
 
