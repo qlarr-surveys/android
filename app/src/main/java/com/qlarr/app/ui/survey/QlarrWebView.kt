@@ -29,9 +29,6 @@ import com.qlarr.app.ui.common.FileUtils
 import com.qlarr.surveyengine.model.exposed.NavigationDirection
 import com.qlarr.surveyengine.model.exposed.NavigationIndex
 import com.qlarr.surveyengine.scriptengine.commonScript
-import id.zelory.compressor.Compressor
-import id.zelory.compressor.constraint.destination
-import id.zelory.compressor.constraint.size
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -51,17 +48,8 @@ constructor(
 ) : WebView(context, attrs) {
     val surveyActivity: SurveyActivity? get() = context as? SurveyActivity
 
-    private var saverUri: Uri? = null
-    private var operationKey: String? = null
-    private var maxSizeKb: Int? = null
-    private var acceptedTypes: String? = null
-
-    fun resetFileUploadVariables() {
-        saverUri = null
-        maxSizeKb = null
-        operationKey = null
-        acceptedTypes = null
-    }
+        @Volatile
+        private var selectedFileUri: Uri? = null
 
         override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
             val connection = super.onCreateInputConnection(outAttrs) ?: return null
@@ -72,6 +60,9 @@ constructor(
     private lateinit var emNavProcessor: EMNavProcessor
     private lateinit var survey: SurveyData
     private var responseId: String? = null
+
+        @Volatile
+        private var quitAfterAutoSave = true
 
     private val qlarrWebViewClient =
         object : WebViewClient() {
@@ -148,10 +139,10 @@ constructor(
             navigateRequest,
             object : NavigationListener {
                 override fun onSuccess(apiNavigationOutput: ApiNavigationOutput) {
-                    if (navigateRequest.navigationDirection == NavigationDirection.Resume) {
-                        surveyActivity?.onResponseStarted(apiNavigationOutput.responseId.toString())
-                    } else if (apiNavigationOutput.navigationIndex is NavigationIndex.End) {
-                        surveyActivity?.onResponseEnded(apiNavigationOutput.responseId.toString())
+                        if (apiNavigationOutput.navigationIndex is NavigationIndex.End) {
+                            surveyActivity?.onResponseEnded(apiNavigationOutput.responseId.toString())
+                        } else if (navigateRequest.navigationDirection == NavigationDirection.Resume) {
+                            surveyActivity?.onResponseStarted(apiNavigationOutput.responseId.toString())
                     }
                     val string = mapper.writeValueAsString(apiNavigationOutput)
 
@@ -180,32 +171,41 @@ constructor(
             fun autoSaveValues(valuesToSave: String) {
                     val responseId =
                         responseId ?: run {
-                            surveyActivity?.quit()
+                            if (quitAfterAutoSave) surveyActivity?.quit()
                             return
-                }
-                val mapper = objectMapper.registerModule(JavaTimeModule())
+                        }
+                    try {
+                        val mapper = objectMapper.registerModule(JavaTimeModule())
                     val node = mapper.readTree(valuesToSave)
                     val values: Map<String, Any?> =
                         mapper.convertValue(if (node.has("values")) node.get("values") else node)
                     val events: List<ResponseEvent.Value> =
                         node.get("events")?.let { mapper.convertValue(it) } ?: emptyList()
-                emNavProcessor.navigate(
-                    NavigateRequest(
-                        navigationDirection = NavigationDirection.Resume,
+                        emNavProcessor.navigate(
+                            NavigateRequest(
+                                navigationDirection = NavigationDirection.Resume,
                             values = values,
-                            events = events,
-                            responseId = UUID.fromString(responseId)
-                    ),
-                    object : NavigationListener {
-                        override fun onSuccess(apiNavigationOutput: ApiNavigationOutput) {
-                            surveyActivity?.quit()
-                        }
+                                events = events,
+                                responseId = UUID.fromString(responseId),
+                            ),
+                            object : NavigationListener {
+                                override fun onSuccess(apiNavigationOutput: ApiNavigationOutput) {
+                                    if (quitAfterAutoSave) surveyActivity?.quit()
+                                }
 
-                        override fun onError(error: Throwable) {
-                            surveyActivity?.reportErrorWithAutoSave(error)
-                        }
-                    },
-                )
+                                override fun onError(error: Throwable) {
+                                    if (quitAfterAutoSave) {
+                                        surveyActivity?.reportErrorWithAutoSave(error)
+                                    } else {
+                                        Log.w(TAG, "background autosave failed", error)
+                                    }
+                                }
+                            },
+                        )
+                    } catch (e: Exception) {
+                        if (quitAfterAutoSave) throw e
+                    Log.w(TAG, "background autosave failed", e)
+                }
             }
 
             @Suppress("unused")
@@ -318,10 +318,11 @@ constructor(
 
                             override fun onError(error: Throwable) {
                                 // TODO("Report Error to MainActivity")
-                            }
-                        },
+                                }
+                            },
                     )
                 } else {
+                    runBlocking { surveyActivity?.awaitRestoredSave() }
                     navigate(
                         mapper,
                         NavigateRequest(
@@ -337,19 +338,16 @@ constructor(
                 key: String,
                 maxSizeInKb: Int,
             ) {
-                maxSizeKb = if (maxSizeInKb > 0) maxSizeInKb else null
-                operationKey = key
-                val uuid = UUID.randomUUID().toString()
+                    val uuid = UUID.randomUUID().toString()
                 val file = FileUtils.getResponseFile(context, uuid, survey.id, responseId!!)
-                saverUri =
-                    FileProvider.getUriForFile(context, FileUtils.FILE_PROVIDER_AUTHORITY, file)
-                surveyActivity?.takePhoto(saverUri!!)
+                    val uri =
+                        FileProvider.getUriForFile(context, FileUtils.FILE_PROVIDER_AUTHORITY, file)
+                surveyActivity?.takePhoto(uri, key, maxSizeInKb.takeIf { it > 0 })
             }
 
             @JavascriptInterface
             fun scanBarcode(key: String) {
-                operationKey = key
-                surveyActivity?.scanBarcode()
+                surveyActivity?.scanBarcode(key)
             }
 
             @JavascriptInterface
@@ -370,53 +368,58 @@ constructor(
                     intent.setDataAndType(uri, "*/*")
                     context.startActivity(intent)
                 }
-            }
+                }
 
-            @JavascriptInterface
-            fun captureVideo(
+                @JavascriptInterface
+                fun captureVideo(
                 key: String,
                 maxSizeInKb: Int,
             ) {
-                maxSizeKb = if (maxSizeInKb > 0) maxSizeInKb else null
-                operationKey = key
-                surveyActivity?.takeVideo()
+                surveyActivity?.takeVideo(key, maxSizeInKb.takeIf { it > 0 })
             }
 
-            @JavascriptInterface
-            fun selectFile(
-                key: String,
-                accepted: String,
+                @JavascriptInterface
+                fun selectFile(
+                    key: String,
+                    accepted: String,
                 maxSizeInKb: Int,
             ) {
-                operationKey = key
-                surveyActivity?.pickFromGallery(accepted)
-                maxSizeKb = if (maxSizeInKb > 0) maxSizeInKb else null
-                acceptedTypes = accepted.ifEmpty { null }
-            }
+                surveyActivity?.pickFromGallery(accepted, key, maxSizeInKb.takeIf { it > 0 })
+                }
 
-            @JavascriptInterface
-            fun uploadFile(
-                key: String,
-                fileName: String,
-            ) {
-                    val uri = saverUri ?: return
+                @JavascriptInterface
+                fun uploadFile(
+                    key: String,
+                    fileName: String,
+                ) {
+                    val uri = selectedFileUri ?: return
+                    val responseId = responseId ?: return
+                    selectedFileUri = null
                     val uuid = UUID.randomUUID().toString()
                     CoroutineScope(Dispatchers.IO).launch {
-                        val dest = FileUtils.getResponseFile(context, uuid, survey.id, responseId!!)
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        dest.outputStream().use { input.copyTo(it) }
+                        try {
+                            val dest = FileUtils.getResponseFile(context, uuid, survey.id, responseId)
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                dest.outputStream().use { input.copyTo(it) }
+                            }
+                            if (!dest.exists() || dest.length() == 0L) {
+                                surveyActivity?.notifyResultCancelled()
+                                return@launch
+                            }
+                            val uploadFile =
+                                emNavProcessor.saveFileResponse(
+                                    fileName = fileName,
+                                    storedFilename = uuid,
+                                    fileSize = dest.length(),
+                                    key = key,
+                                )
+                            val string = objectMapper.writeValueAsString(uploadFile)
+                            loadUrlOnUiThread("javascript:onFileUploaded($string)")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "upload of the selected file failed", e)
+                        surveyActivity?.notifyResultCancelled()
                     }
-                    val uploadFile =
-                        emNavProcessor.saveFileResponse(
-                            fileName = fileName,
-                            storedFilename = uuid,
-                            fileSize = dest.length(),
-                            key = key,
-                        )
-                    val string = objectMapper.writeValueAsString(uploadFile)
-                    resetFileUploadVariables()
-                    loadUrlOnUiThread("javascript:onFileUploaded($string)")
-                    }
+                }
             }
 
             @JavascriptInterface
@@ -512,62 +515,43 @@ constructor(
         survey = surveyData
         val data =
             context.assets.open("$REACT_APP_BUILD_FOLDER/index.html").bufferedReader().use {
-                it.readText()
-            }
-        this.responseId = responseId
-        emNavProcessor =
-            EMNavProcessor(context, survey) {
-                loadDataWithBaseURL(CUSTOM_DOMAIN, data, null, null, null)
+                    it.readText()
+                }
+            this.responseId = responseId
+            emNavProcessor =
+                EMNavProcessor(context, survey) {
+                    loadDataWithBaseURL(CUSTOM_DOMAIN, data, null, null, null)
                 }
         }
 
-        fun onCameraResult() {
-            val uri = saverUri ?: return
-            val uuid = uri.toString().substringAfterLast("/").substringBefore(".")
-            val file = FileUtils.getResponseFile(context, uuid, survey.id, responseId!!)
-        val size = file.length()
-            val shouldCompress = isSizeViolated(size, true)
-            val key = operationKey!!
-            CoroutineScope(Dispatchers.IO).launch {
-                val result =
-                    emNavProcessor.saveFileResponse(
-                        fileName = "captured-image.jpg",
-                        storedFilename = uuid,
-                        fileSize = size,
-                        key = key,
-                    )
-                val finalSize =
-                    if (shouldCompress) {
-                        compress(file, maxSizeKb!! * 1024L)
-                    } else {
-                        result.size
-                    }
-                loadUrlOnUiThread(
-                    "javascript:onPhotoCaptured$key(${
-                        objectMapper.writeValueAsString(
-                            result.copy(size = finalSize),
-                        )
-                    })",
-                )
-                resetFileUploadVariables()
-        }
-    }
+        fun onCameraResult(operation: PendingOperation) =
+            deliverFile("onPhotoCaptured${operation.key}") { responseId ->
+                savePhoto(responseId, operation)
+            }
 
-    private fun compress(
-        file: File,
-        size: Long,
-    ): Long {
-        runBlocking {
-            Compressor.compress(context, file) {
-                size(size) // 2 MB
-                destination(file)
+        fun onVideoResult(
+            operation: PendingOperation,
+            uri: Uri,
+        ) = deliverFile("onVideoCaptured${operation.key}") { responseId ->
+            saveVideo(responseId, operation, uri)
+        }
+
+        private fun deliverFile(
+            callback: String,
+            save: suspend CaptureStore.(String) -> ResponseUploadFile?,
+        ) {
+            val responseId = responseId ?: return
+            val captureStore = surveyActivity?.captureStore ?: return
+            CoroutineScope(Dispatchers.IO).launch {
+            val file = captureStore.save(responseId) ?: return@launch
+            loadUrlOnUiThread("javascript:$callback(${objectMapper.writeValueAsString(file)})")
             }
         }
-        return file.length()
-    }
 
-    fun onBarcodeScanned(contents: String) {
-        loadUrlOnUiThread("javascript:onBarcodeScanned$operationKey(\"$contents\")")
+        fun onBarcodeScanned(operation: PendingOperation,
+            contents: String,
+        ) {
+            loadUrlOnUiThread("javascript:onBarcodeScanned${operation.key}(\"$contents\")")
         }
 
         private fun loadUrlOnUiThread(url: String) {
@@ -576,104 +560,53 @@ constructor(
             }
         }
 
-        fun onVideoResult(contentUri: Uri?) {
-            val uri = contentUri ?: return
-            val querySize = queryContentSize(uri)
-            if (querySize != null && isSizeViolated(querySize)) {
-                resetFileUploadVariables()
-                return
-            }
-            val key = operationKey!!
-            val uuid = UUID.randomUUID().toString()
-            val maxKb = maxSizeKb
-            CoroutineScope(Dispatchers.IO).launch {
-                val dest = FileUtils.getResponseFile(context, uuid, survey.id, responseId!!)
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    dest.outputStream().use { input.copyTo(it) }
-                }
-                val actualSize = dest.length()
-                if (maxKb != null && actualSize / 1024 > maxKb) {
-                    dest.delete()
-                    (context as Activity).runOnUiThread {
-                        surveyActivity?.showMaxSizeValidation(
-                            (actualSize / 1024).toInt(),
-                            maxKb,
-                            false,
-                        )
-                    }
-                    resetFileUploadVariables()
-                    return@launch
-                }
-                val result =
-                    emNavProcessor.saveFileResponse(
-                        fileName = "captured-video.mp4",
-                        storedFilename = uuid,
-                        fileSize = actualSize,
-                        key = key,
-                    )
-                loadUrlOnUiThread(
-                    "javascript:onVideoCaptured$key(${
-                        objectMapper.writeValueAsString(
-                            result,
-                        )
-                    })",
-                )
-                resetFileUploadVariables()
-            }
-        }
-
-        private fun queryContentSize(uri: Uri): Long? =
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                if (!cursor.moveToFirst()) return@use null
-                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
-            if (idx == -1 || cursor.isNull(idx)) null else cursor.getLong(idx)
-        }
-
-    private fun isSizeViolated(
+        private fun isSizeViolated(
         size: Long,
-        compressionPossible: Boolean = false,
+        maxSizeKb: Int?,
     ): Boolean {
         val sizeInKb = size / 1024
-        val sizeViolated =
-            maxSizeKb?.let {
-                sizeInKb > it
-            } ?: false
+        val sizeViolated = maxSizeKb != null && sizeInKb > maxSizeKb
         if (sizeViolated) {
-            surveyActivity?.showMaxSizeValidation(
-                sizeInKb.toInt(),
-                maxSizeKb!!,
-                compressionPossible,
-            )
+            surveyActivity?.showMaxSizeValidation(sizeInKb.toInt(), maxSizeKb!!)
         }
         return sizeViolated
     }
 
     @SuppressLint("Range")
-    fun onFileSelected(uri: Uri) {
-        try {
-            val cursor = context.contentResolver.query(uri, null, null, null, null)
+    fun onFileSelected(operation: PendingOperation,
+            uri: Uri,
+        ) {
+            try {
+                val cursor = context.contentResolver.query(uri, null, null, null, null)
 
             if (cursor != null && cursor.moveToFirst()) {
-                val displayName =
-                    cursor.getString(
-                        cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME),
-                    )
+                    val displayName =
+                        cursor.getString(
+                            cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME),
+                        )
                 val size = cursor.getLong(cursor.getColumnIndex(OpenableColumns.SIZE))
-                if (isSizeViolated(size)) {
-                    resetFileUploadVariables()
+                    if (isSizeViolated(size, operation.maxSizeKb)) {
                     return
-                }
-                val fileType = context.contentResolver.getType(uri)
-                saverUri = uri
-                cursor.close()
-                loadUrlOnUiThread("javascript:onFileSelected$operationKey(\"$displayName\", $size, \"$fileType\")")
+                    }
+                    val fileType = context.contentResolver.getType(uri)
+                    selectedFileUri = uri
+                    cursor.close()
+                    loadUrlOnUiThread("javascript:onFileSelected${operation.key}(\"$displayName\", $size, \"$fileType\")")
             }
         } catch (e: Exception) {
-            resetFileUploadVariables()
+            Log.w(TAG, "reading the selected file failed", e)
+            surveyActivity?.notifyResultCancelled()
         }
     }
 
     fun saveProgressBeforeQuit() {
+        quitAfterAutoSave = true
+        loadUrlOnUiThread("javascript:autoSaveValues()")
+    }
+
+    fun saveProgressInBackground() {
+        quitAfterAutoSave = false
+        if (responseId == null) return
         loadUrlOnUiThread("javascript:autoSaveValues()")
     }
 

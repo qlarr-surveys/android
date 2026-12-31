@@ -20,7 +20,6 @@ import com.qlarr.app.business.survey.OfflineQuotas
 import com.qlarr.app.business.survey.SurveyData
 import com.qlarr.app.db.QlarrDb
 import com.qlarr.app.db.model.Response
-import com.qlarr.app.db.model.Response.Companion.STORED_FILENAME_KEY
 import com.qlarr.app.ui.common.FileUtils
 import com.qlarr.app.ui.common.toFormattedString
 import com.qlarr.app.ui.responses.AnswerPage
@@ -33,10 +32,10 @@ import com.qlarr.surveyengine.ext.JsonExt
 import com.qlarr.surveyengine.ext.splitToComponentCodes
 import com.qlarr.surveyengine.model.SurveyLang
 import com.qlarr.surveyengine.model.exposed.ColumnName
-import com.qlarr.surveyengine.model.exposed.ResponseField
-import com.qlarr.surveyengine.model.exposed.ReturnType
 import com.qlarr.surveyengine.model.exposed.NavigationDirection
 import com.qlarr.surveyengine.model.exposed.NavigationIndex
+import com.qlarr.surveyengine.model.exposed.ResponseField
+import com.qlarr.surveyengine.model.exposed.ReturnType
 import com.qlarr.surveyengine.model.exposed.SurveyMode
 import com.qlarr.surveyengine.model.exposed.stringIndex
 import com.qlarr.surveyengine.scriptengine.engineScript
@@ -47,7 +46,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import java.net.URLConnection
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -580,6 +578,7 @@ class EMNavProcessor(
         events: List<ResponseEvent.Value>,
     ) {
         val current = qlarrDb.responseDao().get(responseId)
+        if (current.submitDate != null) return
         qlarrDb.responseDao().updateAndAppendOldEvents(
             values = result.toSave,
             id = current.id,
@@ -639,42 +638,24 @@ class EMNavProcessor(
         storedFilename: String,
         key: String,
         fileSize: Long,
-    ): ResponseUploadFile {
-        val responseUploadFile =
-            ResponseUploadFile(
-                filename = fileName,
-                storedFilename = storedFilename,
-                size = fileSize,
-                type = URLConnection.guessContentTypeFromName(fileName),
-            )
+    ): ResponseUploadFile =
         runBlocking {
-            val response = qlarrDb.responseDao().get(responseId.toString())
-            (response.values["$key.value"] as? Map<*, *>)?.get(STORED_FILENAME_KEY)?.let {
-                val file =
-                    FileUtils.getResponseFile(getActivity(), it.toString(), survey.id, response.id)
-                if (file.exists()) {
-                    Log.d(TAG, "deleting old file: $it")
-                    file.delete()
-                }
-            }
-            val newValues =
-                response.values.toMutableMap().apply {
-                    put("$key.value", responseUploadFile)
-                }
-            qlarrDb.responseDao().updateValues(
-                id = response.id,
-                values = newValues,
+            qlarrDb.responseDao().saveFileResponse(
+                context = getActivity(),
+                surveyId = survey.id,
+                responseId = responseId.toString(),
+                key = key,
+                fileName = fileName,
+                storedFilename = storedFilename,
+                fileSize = fileSize,
             )
         }
-        return responseUploadFile
-    }
 
     fun destroy() {
         webView.destroy()
     }
 
     companion object {
-        private const val TAG = "EMNavProcessor"
         private const val MIN_PROGRESS = 5
         private const val MAX_PROGRESS = 95
     }
